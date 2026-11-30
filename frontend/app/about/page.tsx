@@ -17,8 +17,8 @@ export default function AboutPage() {
             Use Monologue Mode to speak freely and work on keeping a thought going. Choose Accent Training to practise a short phrase and review word-level pronunciation feedback for American or British English.
           </p>
           <div className="flex flex-wrap gap-x-6 gap-y-3 pt-1 text-sm font-semibold">
-            <Link href="/about/monologue" className="text-ui-sage hover:underline">How Monologue Mode works →</Link>
-            <Link href="/about/accent" className="text-ui-sage hover:underline">How Accent Training works →</Link>
+            <Link href="/about/monologue" className="text-ui-sage hover:underline">How Monologue Mode works</Link>
+            <Link href="/about/accent" className="text-ui-sage hover:underline">How Accent Training works</Link>
           </div>
         </section>
 
@@ -27,7 +27,7 @@ export default function AboutPage() {
           <p className="leading-relaxed text-ui-muted">
             ComfTalk is designed to make speaking practice easy to repeat. Start a session, listen to your own voice, and use each result to decide what you want to work on next.
           </p>
-          <Link href="/" className="inline-flex pt-1 text-sm font-semibold text-ui-sage hover:underline">Choose a practice mode →</Link>
+          <Link href="/" className="inline-flex pt-1 text-sm font-semibold text-ui-sage hover:underline">Choose a practice mode</Link>
         </section>
       </article>
     </main>
