@@ -2,6 +2,7 @@
 import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { API_BASE } from "../lib/api";
 import { loginHref } from "../lib/auth";
 import ThemeToggle from "./ThemeToggle";
 import { useRouter, usePathname } from "next/navigation";
@@ -9,6 +10,7 @@ import { useRouter, usePathname } from "next/navigation";
 export default function Header() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
@@ -42,18 +44,54 @@ export default function Header() {
   }, []);
 
   useEffect(() => {
-    const checkToken = () => setIsLoggedIn(!!localStorage.getItem("token"));
-    checkToken();
+    let roleRequest: AbortController | undefined;
 
-    window.addEventListener("authChange", checkToken);
-    window.addEventListener("storage", checkToken);
-    window.addEventListener("focus", checkToken);
+    const checkAuth = () => {
+      roleRequest?.abort();
+      const token = localStorage.getItem("token");
+      setIsLoggedIn(!!token);
+      if (!token) {
+        setIsAdmin(false);
+        return;
+      }
+
+      const controller = new AbortController();
+      roleRequest = controller;
+      void fetch(`${API_BASE}/users/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      })
+        .then(async (response) => {
+          if (!response.ok) {
+            if (!controller.signal.aborted) setIsAdmin(false);
+            return;
+          }
+          const data = (await response.json()) as { role?: string };
+          if (!controller.signal.aborted) {
+            setIsAdmin(data.role === "admin" || data.role === "primary_admin");
+          }
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setIsAdmin(false);
+        });
+    };
+
+    checkAuth();
+
+    window.addEventListener("authChange", checkAuth);
+    window.addEventListener("storage", checkAuth);
+    window.addEventListener("focus", checkAuth);
     return () => {
-      window.removeEventListener("authChange", checkToken);
-      window.removeEventListener("storage", checkToken);
-      window.removeEventListener("focus", checkToken);
+      roleRequest?.abort();
+      window.removeEventListener("authChange", checkAuth);
+      window.removeEventListener("storage", checkAuth);
+      window.removeEventListener("focus", checkAuth);
     };
   }, []);
+
+  if (pathname?.startsWith("/admin")) {
+    return null;
+  }
 
   const handleLogout = () => {
     localStorage.removeItem("token");
@@ -126,22 +164,31 @@ export default function Header() {
             </button>
 
             {isProfileOpen && (
-              <div className="absolute right-0 mt-2 w-36 bg-ui-surface shadow-lg rounded-lg z-50">
+              <div className="absolute right-0 mt-2 w-44 rounded-xl border border-ui-border bg-ui-surface py-1.5 shadow-lg z-50">
                 <button
                   onClick={() => { setIsProfileOpen(false); router.push("/profile"); }}
-                  className="block w-full text-left px-4 py-2 text-ui-text hover:bg-brand-sage/10 transition"
+                  className="block w-full cursor-pointer text-left px-4 py-2 text-sm text-ui-text hover:bg-brand-sage/10 transition"
                 >
                   View Profile
                 </button>
                 <button
                   onClick={() => { setIsProfileOpen(false); router.push("/dashboard"); }}
-                  className="block w-full text-left px-4 py-2 text-ui-text hover:bg-brand-sage/10 transition"
+                  className="block w-full cursor-pointer text-left px-4 py-2 text-sm text-ui-text hover:bg-brand-sage/10 transition"
                 >
                   Dashboard
                 </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => { setIsProfileOpen(false); router.push("/admin"); }}
+                    className="block w-full cursor-pointer text-left px-4 py-2 text-sm font-semibold text-ui-sage hover:bg-brand-sage/10 transition"
+                  >
+                    Admin Dashboard
+                  </button>
+                )}
+                <div className="my-1 border-t border-ui-border" />
                 <button
                   onClick={handleLogout}
-                  className="block w-full text-left px-4 py-2 text-ui-accent hover:bg-brand-sage/10 transition"
+                  className="block w-full cursor-pointer text-left px-4 py-2 text-sm text-ui-accent hover:bg-brand-sage/10 transition"
                 >
                   Logout
                 </button>

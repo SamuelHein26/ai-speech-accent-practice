@@ -9,7 +9,15 @@ export class AuthExpiredError extends Error {
 
 const BASE_URL = API_BASE || "http://127.0.0.1:8000";
 
-type SessionSummaryResponse = {
+export type AccentWordFeedbackItem = {
+  text: string;
+  status: "ok" | "bad" | "accent_mismatch";
+  note?: string | null;
+  spoken?: string | null;
+  confidence?: number | null;
+};
+
+export type SessionSummaryResponse = {
   id: number;
   session_id: string;
   created_at: string;
@@ -20,17 +28,18 @@ type SessionSummaryResponse = {
   audio_available: boolean;
 };
 
-type AccentAttemptSummaryResponse = {
+export type AccentAttemptSummaryResponse = {
   attempt_id: string;
   created_at: string;
   accent_target: string;
   expected_text?: string | null;
   score: number | null;
   transcript: string | null;
+  words?: AccentWordFeedbackItem[];
   audio_available: boolean;
 };
 
-type AudioFetchResult = {
+export type AudioFetchResult = {
   blob: Blob;
   mimeType: string | null;
 };
@@ -63,7 +72,7 @@ async function fetchJsonWithAuth<T>(path: string, token: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function fetchAudioWithAuth(path: string, token: string): Promise<AudioFetchResult> {
+export async function fetchAudioWithAuth(path: string, token: string): Promise<AudioFetchResult> {
   const res = await fetch(`${BASE_URL}${path}`, {
     headers: {
       Authorization: `Bearer ${token}`,
@@ -83,6 +92,19 @@ async function fetchAudioWithAuth(path: string, token: string): Promise<AudioFet
   return { blob, mimeType };
 }
 
+export function audioExtensionFromMime(mimeType: string | null): string {
+  const base = (mimeType || "").split(";")[0].trim().toLowerCase();
+  const mapping: Record<string, string> = {
+    "audio/wav": "wav",
+    "audio/x-wav": "wav",
+    "audio/mpeg": "mp3",
+    "audio/mp4": "m4a",
+    "audio/ogg": "ogg",
+    "audio/webm": "webm",
+  };
+  return mapping[base] || "webm";
+}
+
 export async function fetchMonologueRecording(sessionId: string, token: string) {
   const summary = await fetchJsonWithAuth<SessionSummaryResponse>(`/session/${sessionId}`, token);
 
@@ -96,7 +118,10 @@ export async function fetchMonologueRecording(sessionId: string, token: string) 
 }
 
 export async function fetchAccentRecording(attemptId: string, token: string) {
-  const summary = await fetchJsonWithAuth<AccentAttemptSummaryResponse>(`/accent/${attemptId}`, token);
+  const summary = await fetchJsonWithAuth<AccentAttemptSummaryResponse>(
+    `/accent/${attemptId}`,
+    token
+  );
 
   if (!summary.audio_available) {
     throw new Error("Audio unavailable for this attempt.");

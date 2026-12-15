@@ -71,3 +71,12 @@ async def require_admin(user: User = Depends(require_current_user)) -> User:
     if user.role not in ("admin", "primary_admin"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
     return user
+
+
+async def require_primary_admin(user: User = Depends(require_current_user)) -> User:
+    if user.role != "primary_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Primary admin access required.",
+        )
+    return user

@@ -127,10 +127,10 @@ RETURNING id, email, role;
 ```
 
 A successful first assignment returns one row. A different primary admin
-already present causes the database to reject the update. For an additional
-admin, assign `admin` to the intended account from the database. Both admin
-roles can open **Dashboard → Admin** to see account and practice totals.
-Role changes are managed by database operators.
+already present causes the database to reject the update. Once the initial
+`primary_admin` is set, open **Profile → Admin Dashboard** (`/admin`) to promote or
+demote additional `admin` accounts, transfer primary admin ownership, inspect or
+delete accounts, and moderate saved monologue sessions and accent attempts.
 
 ## Configuration
 

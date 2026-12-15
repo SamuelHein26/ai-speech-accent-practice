@@ -13,6 +13,7 @@ type UserProfile = {
   username: string;
   email: string;
   created_at: string;
+  role?: "user" | "admin" | "primary_admin";
   total_sessions: number;
   total_accent_attempts?: number;
 };
@@ -23,6 +24,7 @@ type SessionSummary = {
   created_at: string;
   duration_seconds: number | null;
   final_transcript: string | null;
+  feedback?: string | null;
   filler_word_count: number | null;
   audio_available: boolean;
 };
@@ -108,6 +110,9 @@ export default function ProfilePage() {
   const recentHistory = useMemo(() => history.slice(0, 5), [history]);
 
   const handleDeleteRecording = async (sessionId: string) => {
+    if (!window.confirm("Delete this monologue session and its saved recording? This cannot be undone.")) {
+      return;
+    }
     const token = localStorage.getItem("token");
     if (!token) {
       setDeleteError("Please log in again to delete recordings.");
@@ -235,6 +240,14 @@ export default function ProfilePage() {
             ) : profile ? (
               <div className="space-y-6">
                 <header className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <p className="page-eyebrow">Account settings</p>
+                    {profile.role && profile.role !== "user" && (
+                      <span className="rounded-full border border-brand-sage/30 bg-brand-sage/15 px-2.5 py-0.5 text-xs font-semibold text-ui-sage">
+                        {profile.role === "primary_admin" ? "Primary admin" : "Admin"}
+                      </span>
+                    )}
+                  </div>
                   <h1 className="page-title">{profile.username}</h1>
                   <p className="text-sm text-ui-muted">{profile.email}</p>
                   <p className="text-sm text-ui-muted">
@@ -245,7 +258,7 @@ export default function ProfilePage() {
 
                 <form onSubmit={handleUpdate} className="grid gap-6 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label className="block text-sm font-medium text-ui-text" htmlFor="username-update">
+                    <label className="form-label" htmlFor="username-update">
                       Update username
                     </label>
                     <input
@@ -253,45 +266,46 @@ export default function ProfilePage() {
                       type="text"
                       value={usernameInput}
                       onChange={(event) => setUsernameInput(event.target.value)}
-                      className="w-full rounded-xl border border-ui-border-strong bg-ui-surface px-4 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-brand-primary"
+                      className="form-input py-2.5"
                     />
                   </div>
 
                   <div className="space-y-2">
-                    <label className="block text-sm font-medium text-ui-text" htmlFor="password-update">
+                    <label className="form-label" htmlFor="password-update">
                       Change password
                     </label>
-                    <div className="flex items-center gap-3">
+                    <div className="relative">
                       <input
                         id="password-update"
                         type={showPassword ? "text" : "password"}
                         value={passwordInput}
                         onChange={(event) => setPasswordInput(event.target.value)}
                         placeholder="New password"
-                        className="w-full rounded-xl border border-ui-border-strong bg-ui-surface px-4 py-2.5 text-ui-text focus:outline-none focus:ring-2 focus:ring-brand-primary"
+                        className="form-input py-2.5 pr-16"
                       />
-                      <label className="flex items-center gap-2 text-xs text-ui-muted">
-                        <input
-                          type="checkbox"
-                          checked={showPassword}
-                          onChange={(event) => setShowPassword(event.target.checked)}
-                          className="accent-brand-secondary"
-                        />
-                        Show
-                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        aria-pressed={showPassword}
+                        className="absolute inset-y-0 right-1 cursor-pointer rounded-lg px-3 text-xs font-semibold text-ui-muted hover:text-ui-sage"
+                      >
+                        {showPassword ? "Hide" : "Show"}
+                      </button>
                     </div>
                   </div>
 
                   <div className="md:col-span-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                    {updateMessage && (
+                    {updateMessage ? (
                       <span className="text-sm text-ui-muted">{updateMessage}</span>
+                    ) : (
+                      <span />
                     )}
                     <button
                       type="submit"
                       disabled={updating}
-                      className="px-5 py-2.5 rounded-xl bg-brand-secondary text-ui-on-brand font-semibold hover:bg-brand-sage hover:text-brand-on-sage transition cursor-pointer disabled:opacity-60"
+                      className="button-primary"
                     >
-                      {updating ? "Saving..." : "Save changes"}
+                      {updating ? "Saving…" : "Save changes"}
                     </button>
                   </div>
                 </form>
