@@ -6,20 +6,20 @@ back to local disk when no cloud credentials are configured.
 
 Configuration is done via environment variables:
 
-  STORAGE_ENDPOINT_URL       Supabase S3 endpoint (e.g. https://<project>.storage.supabase.co/v1/s3)
+  STORAGE_ENDPOINT_URL       Supabase S3 endpoint (e.g. https://<project>.storage.supabase.co/storage/v1/s3)
   STORAGE_ACCESS_KEY_ID      Supabase S3 access key ID
   STORAGE_SECRET_ACCESS_KEY  Supabase S3 secret access key
   STORAGE_BUCKET             Storage bucket name (default: "recordings")
-  STORAGE_REGION             Storage region (default: us-east-1)
+  STORAGE_REGION             Storage region (match your Supabase project region, e.g. ap-southeast-1)
   STORAGE_PREFIX             Key prefix inside bucket (default: "recordings")
 
   (Legacy S3_ENDPOINT_URL, S3_BUCKET_NAME, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
    and AWS_REGION are also supported as fallbacks).
 
   ACCENT_LOCAL_STORAGE Local fallback directory for accent attempt audio
-                       when no cloud credentials are set (default: ./accent_attempts).
+                       when no cloud credentials are set (default: backend/accent_attempts).
   SESSION_ARCHIVE_DIR  Local fallback directory for monologue session audio
-                       (default: ./recordings).
+                       (default: backend/recordings).
 """
 
 from __future__ import annotations
@@ -33,10 +33,64 @@ from typing import Optional
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
+_BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+_MIME_TO_EXT: dict[str, tuple[str, str]] = {
+    "audio/webm": (".webm", "audio/webm"),
+    "video/webm": (".webm", "audio/webm"),
+    "audio/mp4": (".m4a", "audio/mp4"),
+    "audio/x-m4a": (".m4a", "audio/mp4"),
+    "video/mp4": (".m4a", "audio/mp4"),
+    "audio/ogg": (".ogg", "audio/ogg"),
+    "application/ogg": (".ogg", "audio/ogg"),
+    "audio/wav": (".wav", "audio/wav"),
+    "audio/x-wav": (".wav", "audio/wav"),
+    "audio/wave": (".wav", "audio/wav"),
+    "audio/mpeg": (".mp3", "audio/mpeg"),
+    "audio/mp3": (".mp3", "audio/mpeg"),
+}
+
+_EXT_TO_MIME: dict[str, str] = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".webm": "audio/webm",
+}
+
+
+def audio_extension_and_media_type(
+    filename: str | None,
+    content_type: str | None,
+    *,
+    default_ext: str = ".webm",
+) -> tuple[str, str]:
+    """Return a normalized ``(extension, media_type)`` pair for an uploaded recording."""
+    base_mime = (content_type or "").split(";")[0].strip().lower()
+    if base_mime in _MIME_TO_EXT:
+        return _MIME_TO_EXT[base_mime]
+
+    if filename:
+        ext = Path(filename).suffix.lower()
+        if ext in _EXT_TO_MIME:
+            return ext, _EXT_TO_MIME[ext]
+
+    fallback_ext = default_ext if default_ext.startswith(".") else f".{default_ext}"
+    return fallback_ext, _EXT_TO_MIME.get(fallback_ext, "audio/webm")
+
+
+def media_type_from_path(path: str) -> str:
+    """Infer an HTTP audio ``Content-Type`` from a stored object key or file path."""
+    ext = Path(path).suffix.lower()
+    return _EXT_TO_MIME.get(ext, "audio/webm")
+
 
 # ---------------------------------------------------------------------------
 # Exceptions
 # ---------------------------------------------------------------------------
+
 
 class StorageError(RuntimeError):
     """Raised for any storage-related error."""
@@ -45,6 +99,7 @@ class StorageError(RuntimeError):
 # ---------------------------------------------------------------------------
 # Internal configuration dataclass
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class _StorageConfig:
@@ -98,26 +153,24 @@ class _StorageConfig:
         return f"{self.prefix}/{k}" if self.prefix else k
 
 
+def _resolve_local_dir(raw_dir: Path | str) -> Path:
+    path = Path(raw_dir)
+    if path.is_absolute():
+        return path
+    return (_BACKEND_DIR / path).resolve()
+
+
 # ---------------------------------------------------------------------------
 # Public class
 # ---------------------------------------------------------------------------
 
+
 class AudioStorage:
     """Store and retrieve audio recordings from cloud storage or local disk.
 
-    Instantiate once at module level and reuse across requests::
-
-        storage = AudioStorage()
-
-    When ``S3_BUCKET_NAME``, ``AWS_ACCESS_KEY_ID``, and
-    ``AWS_SECRET_ACCESS_KEY`` are all set, files are stored in the configured
-    S3-compatible bucket.  Otherwise, files are written to the local
-    ``local_dir`` directory.
-
-    Args:
-        prefix:    Key prefix inside the bucket (e.g. ``"accent-attempts"``).
-                   Defaults to the ``S3_STORAGE_PREFIX`` env var or ``"recordings"``.
-        local_dir: Override the local fallback directory.
+    When ``STORAGE_BUCKET``, ``STORAGE_ACCESS_KEY_ID``, and
+    ``STORAGE_SECRET_ACCESS_KEY`` are all set, files are stored in the configured
+    S3-compatible bucket. Otherwise, files are written lazily to ``local_dir``.
     """
 
     def __init__(
@@ -128,11 +181,9 @@ class AudioStorage:
     ) -> None:
         self._config = _StorageConfig.from_env(prefix_override=prefix)
         self._client = None
-        self._local_dir = Path(
-            local_dir
-            or os.getenv("SESSION_ARCHIVE_DIR", "./recordings")
+        self._local_dir = _resolve_local_dir(
+            local_dir or os.getenv("SESSION_ARCHIVE_DIR", "recordings")
         )
-        self._local_dir.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------
     # Public interface
@@ -142,9 +193,20 @@ class AudioStorage:
         """Return True if cloud credentials are present."""
         return self._config.is_configured()
 
-    async def upload_file(self, object_key: str, file_path: str) -> str:
-        """Upload a local file to cloud storage.  Returns the stored key."""
-        return await asyncio.to_thread(self._upload_file_sync, object_key, file_path)
+    async def upload_file(
+        self,
+        object_key: str,
+        file_path: str,
+        *,
+        content_type: str = "audio/wav",
+    ) -> str:
+        """Upload a local file to cloud storage or copy into local archive."""
+        if self.is_configured():
+            return await asyncio.to_thread(
+                self._upload_file_sync, object_key, file_path, content_type
+            )
+        data = await asyncio.to_thread(Path(file_path).read_bytes)
+        return await asyncio.to_thread(self._write_local, object_key, data)
 
     async def upload_bytes(
         self,
@@ -161,34 +223,20 @@ class AudioStorage:
             return await asyncio.to_thread(
                 self._put_bytes_sync, object_key, data, content_type
             )
-        return self._write_local(object_key, data)
+        return await asyncio.to_thread(self._write_local, object_key, data)
 
     async def download(self, stored_key: str) -> bytes:
         """Download audio bytes from cloud storage or local disk."""
         if self.is_configured():
             return await asyncio.to_thread(self._get_bytes_sync, stored_key)
-
-        path = Path(stored_key)
-        if not path.is_absolute():
-            path = self._local_dir / stored_key
-        if not path.exists():
-            raise StorageError("Audio file unavailable")
-        return path.read_bytes()
+        return await asyncio.to_thread(self._read_local, stored_key)
 
     async def delete(self, stored_key: str) -> None:
         """Delete audio from cloud storage or local disk."""
         if self.is_configured():
             await asyncio.to_thread(self._delete_sync, stored_key)
             return
-
-        path = Path(stored_key)
-        if not path.is_absolute():
-            path = self._local_dir / stored_key
-        if path.exists():
-            try:
-                path.unlink()
-            except OSError as exc:
-                raise StorageError(f"Failed to delete audio: {exc}") from exc
+        await asyncio.to_thread(self._delete_local, stored_key)
 
     def presigned_url(self, stored_key: str, *, expires_in: int = 3600) -> str:
         """Generate a temporary pre-signed download URL."""
@@ -221,14 +269,16 @@ class AudioStorage:
             )
         return self._client
 
-    def _upload_file_sync(self, object_key: str, file_path: str) -> str:
+    def _upload_file_sync(
+        self, object_key: str, file_path: str, content_type: str
+    ) -> str:
         final_key = self._config.prefixed(object_key)
         try:
             self._get_client().upload_file(
                 file_path,
                 self._config.bucket,
                 final_key,
-                ExtraArgs={"ContentType": "audio/wav"},
+                ExtraArgs={"ContentType": content_type},
             )
         except (ClientError, BotoCoreError) as exc:
             raise StorageError(f"Upload failed: {exc}") from exc
@@ -264,8 +314,35 @@ class AudioStorage:
         except (ClientError, BotoCoreError) as exc:
             raise StorageError(f"Delete failed: {exc}") from exc
 
+    def _resolve_stored_local_path(self, stored_key: str) -> Path:
+        path = Path(stored_key)
+        if path.is_absolute():
+            return path
+        candidate = self._local_dir / stored_key
+        if candidate.exists():
+            return candidate
+        # Backward compatibility for legacy relative paths like "./recordings/foo.wav"
+        backend_relative = (_BACKEND_DIR / path).resolve()
+        if backend_relative.exists():
+            return backend_relative
+        return candidate
+
     def _write_local(self, object_key: str, data: bytes) -> str:
-        dest = self._local_dir / object_key
+        dest = self._local_dir / object_key.lstrip("/")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         return str(dest)
+
+    def _read_local(self, stored_key: str) -> bytes:
+        path = self._resolve_stored_local_path(stored_key)
+        if not path.exists():
+            raise StorageError("Audio file unavailable")
+        return path.read_bytes()
+
+    def _delete_local(self, stored_key: str) -> None:
+        path = self._resolve_stored_local_path(stored_key)
+        if path.exists():
+            try:
+                path.unlink()
+            except OSError as exc:
+                raise StorageError(f"Failed to delete audio: {exc}") from exc

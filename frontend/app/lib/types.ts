@@ -1,9 +1,5 @@
-export type StartSessionResponse = {
-  session_id: string;
-  is_guest: boolean;
-};
-
 export type FinalizeResponse = {
+  session_id: string;
   final: string;
-  audio_url?: string;
+  filler_word_count: number;
 };

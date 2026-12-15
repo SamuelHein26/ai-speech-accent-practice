@@ -13,6 +13,7 @@ type AccentAttemptSummary = {
   attempt_id: string;
   created_at: string;
   accent_target: string;
+  expected_text?: string | null;
   score: number | null;
   transcript: string | null;
   audio_available: boolean;
@@ -222,6 +223,7 @@ export default function AccentDashboardPage() {
               ? {
                   ...attempt,
                   accent_target: summary.accent_target,
+                  expected_text: summary.expected_text ?? attempt.expected_text,
                   score: summary.score,
                   transcript: summary.transcript,
                   audio_available: summary.audio_available,
@@ -392,9 +394,25 @@ export default function AccentDashboardPage() {
                           : "—"}
                       </td>
 
-                      <td className="px-4 py-3 align-top text-sm text-ui-muted">
+                      <td className="px-4 py-3 align-top text-sm text-ui-muted space-y-1">
+                        {attempt.expected_text && (
+                          <p className="max-w-sm text-xs text-ui-text">
+                            <span className="font-semibold">Prompt:</span> {attempt.expected_text}
+                          </p>
+                        )}
                         <span className="block max-w-sm whitespace-pre-line">
-                          {attempt.transcript || "Transcript unavailable"}
+                          {attempt.transcript ? (
+                            attempt.expected_text ? (
+                              <>
+                                <span className="text-xs font-semibold text-ui-muted">Heard:</span>{" "}
+                                {attempt.transcript}
+                              </>
+                            ) : (
+                              attempt.transcript
+                            )
+                          ) : (
+                            "Transcript unavailable"
+                          )}
                         </span>
                       </td>
 

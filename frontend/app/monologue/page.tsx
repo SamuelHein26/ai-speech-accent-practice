@@ -13,7 +13,7 @@ import LiveWaveform from "../components/LiveWaveform";
 import { API_BASE } from "../lib/api";
 import { createAudioRecorder, recordingFilename } from "../lib/recording";
 
-type FinalizeResponse = { final: string; filler_word_count: number };
+type FinalizeResponse = { session_id?: string; final: string; filler_word_count: number };
 type TopicResponse = { topics: string[] };
 type FeedbackResponse = { feedback: string };
 
@@ -363,7 +363,7 @@ export default function MonologuePage() {
     [liveCommitted, livePartial]
   );
 
-  const requestFeedback = useCallback(async (transcript: string) => {
+  const requestFeedback = useCallback(async (transcript: string, sessionId?: string) => {
     const payload = transcript.trim();
     if (!payload) {
       setFeedback(null);
@@ -385,7 +385,10 @@ export default function MonologuePage() {
           "Content-Type": "application/json",
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ transcript: payload }),
+        body: JSON.stringify({
+          transcript: payload,
+          ...(sessionId ? { session_id: sessionId } : {}),
+        }),
       });
 
       if (!response.ok) {
@@ -757,7 +760,7 @@ export default function MonologuePage() {
       const finalText = data.final?.trim() || displayText.trim();
       setFinalTranscript(finalText || "No speech was detected.");
       setFillerWordCount(data.filler_word_count);
-      if (finalText) void requestFeedback(finalText);
+      if (finalText) void requestFeedback(finalText, data.session_id);
     } catch (e: unknown) {
       const msg =
         e instanceof Error

@@ -14,6 +14,7 @@ type UserProfile = {
   email: string;
   created_at: string;
   total_sessions: number;
+  total_accent_attempts?: number;
 };
 
 type SessionSummary = {
@@ -237,7 +238,8 @@ export default function ProfilePage() {
                   <h1 className="page-title">{profile.username}</h1>
                   <p className="text-sm text-ui-muted">{profile.email}</p>
                   <p className="text-sm text-ui-muted">
-                    Joined {formattedJoinedDate} • {profile.total_sessions} saved sessions
+                    Joined {formattedJoinedDate} • {profile.total_sessions} monologue sessions •{" "}
+                    {profile.total_accent_attempts ?? 0} accent attempts
                   </p>
                 </header>
 

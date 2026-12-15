@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -17,16 +18,24 @@ from services.accent_engine import (
     build_tip,
     evaluate_attempt,
 )
+from services.audio_storage import (
+    AudioStorage,
+    StorageError,
+    audio_extension_and_media_type,
+    media_type_from_path,
+)
+from services.auth_service import get_current_user, require_current_user
 from services.deepgram_service import (
     DeepgramAccentService,
     DeepgramError,
 )
-from services.audio_storage import AudioStorage, StorageError
-from services.auth_service import get_current_user, require_current_user
 
 
 router = APIRouter(prefix="/accent", tags=["accent"])
-storage = AudioStorage(prefix="accent-attempts", local_dir="./accent_attempts")
+storage = AudioStorage(
+    prefix="accent-attempts",
+    local_dir=os.getenv("ACCENT_LOCAL_STORAGE", "accent_attempts"),
+)
 
 _transcriber: Optional[DeepgramAccentService] = None
 
@@ -39,19 +48,6 @@ def _get_transcriber() -> DeepgramAccentService:
         except ValueError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
     return _transcriber
-
-
-def _media_type_from_path(path: str) -> str:
-    lowered = path.lower()
-    if lowered.endswith(".wav"):
-        return "audio/wav"
-    if lowered.endswith(".mp3"):
-        return "audio/mpeg"
-    if lowered.endswith(".ogg") or lowered.endswith(".oga"):
-        return "audio/ogg"
-    if lowered.endswith(".m4a") or lowered.endswith(".mp4"):
-        return "audio/mp4"
-    return "audio/webm"
 
 
 @router.post("/train", response_model=AccentTrainingResponse)
@@ -79,6 +75,7 @@ async def train_accent(
         )
     except DeepgramError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     recognised_words: List[RecognisedWord] = [
         RecognisedWord(
             word=entry.get("word", ""),
@@ -95,22 +92,45 @@ async def train_accent(
     )
 
     tips = build_tip(feedback_items, accent)
+    words_payload = [item.to_response() for item in feedback_items]
     attempt_uuid = uuid.uuid4()
+
+    ext, media_type = audio_extension_and_media_type(audio.filename, audio.content_type)
+    try:
+        stored_key = await storage.upload_bytes(
+            f"{attempt_uuid}{ext}",
+            audio_bytes,
+            content_type=media_type,
+        )
+    except StorageError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     attempt = PracticeAttempt(
         attempt_id=attempt_uuid,
         user_id=current_user.id,
         accent_target=accent,
         expected_text=text,
+        audio_path=stored_key,
+        transcript_raw=transcript_text or None,
+        feedback_json=words_payload,
         overall_score=score,
     )
 
     db.add(attempt)
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        try:
+            await storage.delete(stored_key)
+        except Exception:
+            pass
+        raise
 
     return AccentTrainingResponse(
         attemptId=str(attempt_uuid),
         score=score,
-        words=[item.to_response() for item in feedback_items],
+        words=words_payload,
         tips=tips,
         transcript=transcript_text,
     )
@@ -129,8 +149,10 @@ async def accent_history(
             PracticeAttempt.attempt_id,
             PracticeAttempt.created_at,
             PracticeAttempt.accent_target,
+            PracticeAttempt.expected_text,
             PracticeAttempt.overall_score,
             PracticeAttempt.transcript_raw,
+            PracticeAttempt.feedback_json,
             PracticeAttempt.audio_path,
         )
         .where(PracticeAttempt.user_id == current_user.id)
@@ -141,17 +163,18 @@ async def accent_history(
 
     summaries: list[AccentAttemptSummary] = []
     for row in rows:
-        score_value = None
-        if row.overall_score is not None:
-            score_value = float(row.overall_score)
+        score_value = float(row.overall_score) if row.overall_score is not None else None
+        words_value = row.feedback_json if isinstance(row.feedback_json, list) else []
 
         summaries.append(
             AccentAttemptSummary(
                 attempt_id=str(row.attempt_id),
                 created_at=row.created_at,
                 accent_target=row.accent_target,
+                expected_text=row.expected_text,
                 score=score_value,
                 transcript=row.transcript_raw,
+                words=words_value,
                 audio_available=bool(row.audio_path),
             )
         )
@@ -173,8 +196,10 @@ async def accent_detail(
             PracticeAttempt.attempt_id,
             PracticeAttempt.created_at,
             PracticeAttempt.accent_target,
+            PracticeAttempt.expected_text,
             PracticeAttempt.overall_score,
             PracticeAttempt.transcript_raw,
+            PracticeAttempt.feedback_json,
             PracticeAttempt.audio_path,
         )
         .where(PracticeAttempt.attempt_id == attempt_id)
@@ -186,16 +211,17 @@ async def accent_detail(
     if row is None:
         raise HTTPException(status_code=404, detail="Recording not found")
 
-    score_value = None
-    if row.overall_score is not None:
-        score_value = float(row.overall_score)
+    score_value = float(row.overall_score) if row.overall_score is not None else None
+    words_value = row.feedback_json if isinstance(row.feedback_json, list) else []
 
     return AccentAttemptSummary(
         attempt_id=str(row.attempt_id),
         created_at=row.created_at,
         accent_target=row.accent_target,
+        expected_text=row.expected_text,
         score=score_value,
         transcript=row.transcript_raw,
+        words=words_value,
         audio_available=bool(row.audio_path),
     )
 
@@ -222,9 +248,11 @@ async def accent_audio(
     try:
         audio_bytes = await storage.download(attempt.audio_path)
     except StorageError as exc:
+        if str(exc) == "Audio file unavailable":
+            raise HTTPException(status_code=404, detail="Audio file unavailable") from exc
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    media_type = _media_type_from_path(attempt.audio_path)
+    media_type = media_type_from_path(attempt.audio_path)
     suffix = Path(attempt.audio_path).suffix or ".webm"
     filename = f"{attempt.attempt_id}{suffix}"
 

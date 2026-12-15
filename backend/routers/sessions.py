@@ -3,20 +3,25 @@ import os
 import re
 import uuid
 import wave
-from tempfile import TemporaryDirectory
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
+from dotenv import load_dotenv
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from dotenv import load_dotenv
 from models import Session, User
-from schemas import SessionSummary
+from schemas import SessionCompleteResponse, SessionSummary
+from services.audio_storage import (
+    AudioStorage,
+    StorageError,
+    audio_extension_and_media_type,
+    media_type_from_path,
+)
 from services.auth_service import get_current_user, require_current_user
-from services.audio_storage import AudioStorage, StorageError
 from services.deepgram_service import DeepgramError, DeepgramService
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -27,6 +32,7 @@ storage = AudioStorage()
 
 _transcriber: Optional[DeepgramService] = None
 
+
 def _get_transcriber() -> DeepgramService:
     global _transcriber
     if _transcriber is None:
@@ -35,6 +41,7 @@ def _get_transcriber() -> DeepgramService:
             raise HTTPException(status_code=500, detail="Missing Deepgram API key.")
         _transcriber = DeepgramService(key)
     return _transcriber
+
 
 FILLER_PHRASES: tuple[tuple[str, ...], ...] = (
     ("um",),
@@ -54,7 +61,6 @@ FILLER_PHRASES: tuple[tuple[str, ...], ...] = (
 
 
 def count_filler_words(transcript: str | None) -> int:
-
     if not transcript:
         return 0
 
@@ -71,7 +77,8 @@ def count_filler_words(transcript: str | None) -> int:
 
     return total
 
-@router.post("/complete")
+
+@router.post("/complete", response_model=SessionCompleteResponse)
 async def complete_session(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
@@ -116,19 +123,45 @@ async def complete_session(
         except DeepgramError as exc:
             raise HTTPException(status_code=502, detail="Transcription is unavailable.") from exc
 
-    filler_count = count_filler_words(transcript)
-    db.add(Session(
-        session_id=str(uuid.uuid4()),
-        user_id=current_user.id,
-        duration_seconds=duration,
-        filler_word_count=filler_count,
-    ))
-    await db.commit()
+    session_uuid = str(uuid.uuid4())
+    ext, media_type = audio_extension_and_media_type(file.filename, file.content_type)
+    try:
+        stored_key = await storage.upload_bytes(
+            f"{session_uuid}{ext}",
+            audio,
+            content_type=media_type,
+        )
+    except StorageError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    return {
-        "final": timing.get("annotated_transcript", transcript),
-        "filler_word_count": filler_count,
-    }
+    annotated_transcript = timing.get("annotated_transcript", transcript)
+    filler_count = count_filler_words(transcript)
+
+    db.add(
+        Session(
+            session_id=session_uuid,
+            user_id=current_user.id,
+            final_transcript=annotated_transcript or None,
+            audio_path=stored_key,
+            duration_seconds=duration,
+            filler_word_count=filler_count,
+        )
+    )
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        try:
+            await storage.delete(stored_key)
+        except Exception:
+            pass
+        raise
+
+    return SessionCompleteResponse(
+        session_id=session_uuid,
+        final=annotated_transcript,
+        filler_word_count=filler_count,
+    )
 
 
 @router.get("/history", response_model=list[SessionSummary])
@@ -146,8 +179,9 @@ async def session_history(
             Session.created_at,
             Session.duration_seconds,
             Session.final_transcript,
+            Session.feedback,
             Session.filler_word_count,
-            Session.audio_path.isnot(None).label("audio_available"),
+            Session.audio_path,
         )
         .where(Session.user_id == current_user.id)
         .order_by(Session.created_at.desc())
@@ -162,8 +196,9 @@ async def session_history(
             created_at=row.created_at,
             duration_seconds=row.duration_seconds,
             final_transcript=row.final_transcript,
+            feedback=row.feedback,
             filler_word_count=row.filler_word_count,
-            audio_available=row.audio_available,
+            audio_available=bool(row.audio_path),
         )
         for row in sessions
     ]
@@ -185,8 +220,9 @@ async def session_detail(
             Session.created_at,
             Session.duration_seconds,
             Session.final_transcript,
+            Session.feedback,
             Session.filler_word_count,
-            Session.audio_path.isnot(None).label("audio_available"),
+            Session.audio_path,
         )
         .where(Session.session_id == session_id)
         .where(Session.user_id == current_user.id)
@@ -203,8 +239,9 @@ async def session_detail(
         created_at=row.created_at,
         duration_seconds=row.duration_seconds,
         final_transcript=row.final_transcript,
+        feedback=row.feedback,
         filler_word_count=row.filler_word_count,
-        audio_available=row.audio_available,
+        audio_available=bool(row.audio_path),
     )
 
 
@@ -228,23 +265,21 @@ async def get_session_audio(
         raise HTTPException(status_code=404, detail="Audio file unavailable")
 
     try:
-        if storage.is_configured():
-            audio_bytes = await storage.download(session.audio_path)
-        else:
-            file_path = Path(session.audio_path)
-            if not file_path.exists():
-                raise HTTPException(status_code=404, detail="Audio file unavailable")
-            audio_bytes = file_path.read_bytes()
+        audio_bytes = await storage.download(session.audio_path)
     except StorageError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+        if str(exc) == "Audio file unavailable":
+            raise HTTPException(status_code=404, detail="Audio file unavailable") from exc
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    media_type = media_type_from_path(session.audio_path)
+    suffix = Path(session.audio_path).suffix or ".webm"
     headers = {
         "Cache-Control": "no-store",
-        "Content-Disposition": f"inline; filename={session.session_id}.wav",
+        "Content-Disposition": f"inline; filename={session.session_id}{suffix}",
         "Content-Length": str(len(audio_bytes)),
     }
 
-    return Response(content=audio_bytes, media_type="audio/wav", headers=headers)
+    return Response(content=audio_bytes, media_type=media_type, headers=headers)
 
 
 @router.delete("/{session_id}", status_code=204)
@@ -264,18 +299,10 @@ async def delete_session_recording(
         raise HTTPException(status_code=404, detail="Recording not found")
 
     if session.audio_path:
-        if storage.is_configured():
-            try:
-                await storage.delete(session.audio_path)
-            except StorageError as exc:
-                raise HTTPException(status_code=502, detail=str(exc))
-        else:
-            file_path = Path(session.audio_path)
-            if file_path.exists():
-                try:
-                    file_path.unlink()
-                except OSError as exc:
-                    raise HTTPException(status_code=500, detail=f"Failed to delete audio file: {exc}")
+        try:
+            await storage.delete(session.audio_path)
+        except StorageError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     await db.delete(session)
     await db.commit()

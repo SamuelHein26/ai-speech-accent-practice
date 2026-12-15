@@ -7,6 +7,11 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from database import get_db
+from models import Session, User
 from services.auth_service import require_current_user
 from services.llm_service import _build_service as _build_llm_service
 from routers import users, sessions, auth, streaming, accent, admin
@@ -23,17 +28,20 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Auto-create tables in Supabase / PostgreSQL if migrations were not run
+    # Schema changes are managed exclusively via Alembic (`alembic upgrade head`).
+    from sqlalchemy import text
+    from database import engine
+
     try:
-        from core.db_base import Base
-        from database import engine
-        import models  # noqa: F401
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        print("[Startup] Database tables verified / created successfully.")
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        print("[Startup] Database connection verified.")
     except Exception as exc:
-        print(f"[Startup] Database initialization notice: {exc}")
-    yield
+        print(f"[Startup] Database connection notice: {exc}")
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -111,9 +119,13 @@ async def generate_topics(payload: TopicRequest):
 
 
 # === Feedback Analysis ===
-@app.post("/feedback/analyze", response_model=FeedbackResponse, dependencies=[Depends(require_current_user)])
-async def analyze_feedback(payload: FeedbackRequest):
-    """Analyze speech feedback."""
+@app.post("/feedback/analyze", response_model=FeedbackResponse)
+async def analyze_feedback(
+    payload: FeedbackRequest,
+    current_user: User = Depends(require_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Analyze speech feedback and optionally attach it to the completed session."""
 
     transcript = payload.transcript.strip()
     if not transcript:
@@ -121,6 +133,19 @@ async def analyze_feedback(payload: FeedbackRequest):
 
     try:
         feedback = await asyncio.to_thread(openai_service.analyze_speech, transcript)
-        return FeedbackResponse(feedback=feedback)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Feedback generation failed: {e}")
+
+    if payload.session_id:
+        result = await db.execute(
+            select(Session).where(
+                Session.session_id == payload.session_id,
+                Session.user_id == current_user.id,
+            )
+        )
+        session_row = result.scalar_one_or_none()
+        if session_row is not None:
+            session_row.feedback = feedback
+            await db.commit()
+
+    return FeedbackResponse(feedback=feedback)

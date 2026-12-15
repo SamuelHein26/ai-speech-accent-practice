@@ -15,6 +15,7 @@ type SessionSummaryResponse = {
   created_at: string;
   duration_seconds: number | null;
   final_transcript: string | null;
+  feedback?: string | null;
   filler_word_count: number | null;
   audio_available: boolean;
 };
@@ -23,6 +24,7 @@ type AccentAttemptSummaryResponse = {
   attempt_id: string;
   created_at: string;
   accent_target: string;
+  expected_text?: string | null;
   score: number | null;
   transcript: string | null;
   audio_available: boolean;

@@ -4,6 +4,7 @@ from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, EmailStr
 from models import UserRole
 
+
 class UserCreate(BaseModel):
     username: str
     email: EmailStr
@@ -27,6 +28,7 @@ class UserResponse(BaseModel):
 
 class UserProfileResponse(UserResponse):
     total_sessions: int
+    total_accent_attempts: int = 0
 
 
 class AdminOverview(BaseModel):
@@ -57,10 +59,17 @@ class TopicResponse(BaseModel):
 
 class FeedbackRequest(BaseModel):
     transcript: str
+    session_id: Optional[str] = None
 
 
 class FeedbackResponse(BaseModel):
     feedback: str
+
+
+class SessionCompleteResponse(BaseModel):
+    session_id: str
+    final: str
+    filler_word_count: int
 
 
 class SessionSummary(BaseModel):
@@ -69,6 +78,7 @@ class SessionSummary(BaseModel):
     created_at: datetime
     duration_seconds: Optional[int]
     final_transcript: Optional[str]
+    feedback: Optional[str] = None
     filler_word_count: Optional[int]
     audio_available: bool
 
@@ -95,8 +105,10 @@ class AccentAttemptSummary(BaseModel):
     attempt_id: str
     created_at: datetime
     accent_target: str
+    expected_text: Optional[str] = None
     score: Optional[float]
     transcript: Optional[str]
+    words: List[AccentWordFeedback] = []
     audio_available: bool
 
     model_config = ConfigDict(from_attributes=True)

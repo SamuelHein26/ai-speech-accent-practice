@@ -6,8 +6,8 @@ ComfTalk is a web app for practising spoken English. It combines free-form speak
 
 - **Monologue practice:** Record a speaking session with live transcription, pause markers, filler-word counts, AI-generated topic prompts, and written coaching feedback.
 - **Accent practice:** Read a prompt aloud and review word-level feedback for American or British English. Feedback currently uses speech recognition results and pronunciation heuristics.
-- **Accounts and history:** Sign in to practise. Completed sessions are tracked by account.
-- **Audio playback and downloads:** Replay or download new recordings on the practice page.
+- **Accounts and history:** Sign in to practise. Completed sessions, transcripts, scores, feedback, and recordings are saved to your account history.
+- **Audio playback and downloads:** Replay saved recordings from your dashboard or download takes directly after practising.
 
 ## Technology
 
@@ -16,7 +16,7 @@ ComfTalk is a web app for practising spoken English. It combines free-form speak
 - **Database:** PostgreSQL
 - **Speech recognition:** Deepgram Nova-2 for streaming and recorded audio
 - **AI coaching:** Gemini by default; Ollama and OpenAI provider implementations are also available
-- **Audio storage:** Temporary processing for new recordings. Local disk or S3-compatible storage can still serve existing archived recordings.
+- **Audio storage:** S3-compatible object storage (e.g. Supabase Storage) in production, with automatic local-disk fallback (`backend/recordings` and `backend/accent_attempts`) for local development.
 
 ## Requirements
 
@@ -27,7 +27,7 @@ ComfTalk is a web app for practising spoken English. It combines free-form speak
 - Gemini API key
 - FFmpeg and FFprobe on the backend machine
 
-Optional: Ollama for local model use, or S3-compatible storage for existing archived recordings.
+Optional: Ollama for local model use, or S3-compatible storage (such as Supabase Storage) for cloud audio archiving.
 
 ## Local setup
 
@@ -73,7 +73,27 @@ alembic upgrade head
 uvicorn main:app --reload
 ```
 
-The API runs at `http://localhost:8000`. On startup, the backend also attempts to create any missing tables; use Alembic migrations to manage schema changes.
+The API runs at `http://localhost:8000`. Database schema changes are managed exclusively through Alembic migrations.
+
+### Database migrations (Local → Supabase)
+
+Generate and test schema changes against your local database first, then apply the same migration to Supabase:
+
+```bash
+cd backend
+source venv/bin/activate
+
+# 1. Generate and apply on local DATABASE_URL
+alembic revision --autogenerate -m "describe_change"
+alembic upgrade head
+alembic check
+
+# 2. Apply the verified migration to SUPABASE_DATABASE_URL
+alembic -x target=supabase upgrade head
+alembic -x target=supabase check
+```
+
+Set `SUPABASE_DATABASE_URL` in `.env` to your Supabase **Session Pooler** connection string (port `5432`, `sslmode=require`). `--autogenerate` is blocked when `-x target=supabase` is set so migrations are always authored locally first.
 
 ### Frontend
 
@@ -141,19 +161,22 @@ OLLAMA_MODEL=llama3.2:3b
 # LLM_BACKEND=openai
 OPENAI_API_KEY=your-openai-api-key
 
+# Optional: Supabase Session Pooler URL for `alembic -x target=supabase ...`
+SUPABASE_DATABASE_URL=postgresql://postgres.PROJECT_REF:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres?sslmode=require
+
 # S3-compatible audio storage, for example Supabase Storage
-STORAGE_ENDPOINT_URL=https://PROJECT.storage.supabase.co/v1/s3
+STORAGE_ENDPOINT_URL=https://PROJECT_REF.storage.supabase.co/storage/v1/s3
 STORAGE_ACCESS_KEY_ID=your-storage-access-key
 STORAGE_SECRET_ACCESS_KEY=your-storage-secret-key
 STORAGE_BUCKET=recordings
-STORAGE_REGION=us-east-1
+STORAGE_REGION=ap-southeast-1
 
 # Browser origins allowed to call the API
 CORS_ORIGINS=https://your-domain.example
 FRONTEND_URL=https://your-frontend.example
 ```
 
-Storage credentials are only needed to access recordings previously archived in object storage.
+When `STORAGE_*` variables are omitted in local development, recordings are stored automatically on local disk. In production, configure a private S3-compatible bucket (such as Supabase Storage's `recordings` bucket) and match `STORAGE_REGION` to your project's region.
 
 The frontend's `NEXT_PUBLIC_API_BASE_URL` should point to the backend, for example:
 

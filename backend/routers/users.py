@@ -4,7 +4,7 @@ from sqlalchemy.future import select
 from sqlalchemy import func
 from typing import Optional
 
-from models import User, Session
+from models import PracticeAttempt, Session, User
 from schemas import (
     UserCreate,
     UserLogin,
@@ -86,12 +86,15 @@ async def get_profile(
     if not current_user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
-    total_sessions_stmt = (
+    counts_stmt = select(
         select(func.count(Session.id))
         .where(Session.user_id == current_user.id)
+        .scalar_subquery(),
+        select(func.count(PracticeAttempt.attempt_id))
+        .where(PracticeAttempt.user_id == current_user.id)
+        .scalar_subquery(),
     )
-    total_sessions_result = await db.execute(total_sessions_stmt)
-    total_sessions = total_sessions_result.scalar_one()
+    total_sessions, total_accent_attempts = (await db.execute(counts_stmt)).one()
 
     return UserProfileResponse(
         id=current_user.id,
@@ -100,6 +103,7 @@ async def get_profile(
         created_at=current_user.created_at,
         role=current_user.role,
         total_sessions=total_sessions,
+        total_accent_attempts=total_accent_attempts,
     )
 
 

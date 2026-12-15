@@ -14,6 +14,7 @@ type SessionSummary = {
   created_at: string;
   duration_seconds: number | null;
   final_transcript: string | null;
+  feedback?: string | null;
   filler_word_count: number | null;
   audio_available: boolean;
 };
@@ -196,6 +197,7 @@ export default function MonologueDashboardPage() {
                   ...session,
                   duration_seconds: summary.duration_seconds,
                   final_transcript: summary.final_transcript,
+                  feedback: summary.feedback ?? session.feedback,
                   filler_word_count: summary.filler_word_count,
                   audio_available: summary.audio_available,
                 }
@@ -322,10 +324,20 @@ export default function MonologueDashboardPage() {
                       <td className="px-4 py-3 align-top text-sm text-ui-text">
                         {new Date(session.created_at).toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 align-top text-sm text-ui-muted">
+                      <td className="px-4 py-3 align-top text-sm text-ui-muted space-y-2">
                         <span className="block max-w-sm whitespace-pre-line">
                           {session.final_transcript || "Transcript unavailable"}
                         </span>
+                        {session.feedback && (
+                          <details className="max-w-sm rounded-xl border border-ui-border bg-ui-surface-muted/50 px-3 py-2 text-xs text-ui-text">
+                            <summary className="cursor-pointer font-medium text-ui-sage">
+                              AI coaching feedback
+                            </summary>
+                            <p className="mt-2 whitespace-pre-line leading-relaxed text-ui-muted">
+                              {session.feedback}
+                            </p>
+                          </details>
+                        )}
                       </td>
                       <td className="px-4 py-3 align-top text-sm text-ui-text">
                         {typeof session.filler_word_count === "number" ? session.filler_word_count : "—"}
