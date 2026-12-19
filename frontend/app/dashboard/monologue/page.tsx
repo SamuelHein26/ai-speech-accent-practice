@@ -453,7 +453,7 @@ export default function MonologueDashboardPage() {
         <div className="rounded-3xl border border-ui-border bg-ui-surface p-10 text-center space-y-4 shadow-xs">
           <p className="text-base font-medium text-ui-text">No monologue sessions saved yet</p>
           <p className="mx-auto max-w-md text-sm text-ui-muted">
-            Speak freely for up to three minutes with live transcription, topic prompts, and coaching feedback.
+            Speak freely for up to two minutes with live transcription, topic prompts, and coaching feedback.
           </p>
           <Link href="/monologue" className="button-primary">
             Start your first monologue

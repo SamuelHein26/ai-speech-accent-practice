@@ -43,7 +43,7 @@ export default function Home() {
             </h2>
 
             <p className="max-w-xs text-xs leading-relaxed text-ui-muted sm:text-base">
-              Speak freely for three minutes with live transcription and topic prompts.
+              Speak freely for two minutes with live transcription and topic prompts.
             </p>
           </PracticeLink>
 

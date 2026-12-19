@@ -34,7 +34,7 @@ function createAudioContext(desiredSampleRate = 48000): AudioContext {
 
 const SUGGESTION_SILENCE_MS = 6_000;
 
-const MAX_RECORDING_SECONDS = 180;
+const MAX_RECORDING_SECONDS = 120;
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -798,7 +798,7 @@ export default function MonologuePage() {
               <p className="mx-auto max-w-2xl text-ui-text text-lg leading-relaxed">
                 Practice your speaking fluency for up to{" "}
                 <span className="font-semibold text-ui-accent">
-                  3 minutes
+                  2 minutes
                 </span>
                 . If you pause for too long, you’ll
                 automatically receive topic

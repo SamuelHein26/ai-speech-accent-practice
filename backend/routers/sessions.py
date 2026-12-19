@@ -100,7 +100,7 @@ async def complete_session(
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-loglevel", "error",
             "-format_whitelist", "matroska,webm,ogg,mov,mp4,m4a,3gp,3g2,mj2,wav",
-            "-i", str(source), "-t", "180", "-ar", "16000", "-ac", "1", str(wav),
+            "-i", str(source), "-t", "120", "-ar", "16000", "-ac", "1", str(wav),
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:

@@ -7,7 +7,7 @@ export default function MonologueGuidePage() {
         <header className="space-y-4">
           <p className="page-eyebrow">How it works</p>
           <h1 className="page-title">Monologue Mode</h1>
-          <p className="text-lg leading-relaxed text-ui-muted">Practise speaking continuously for three minutes, with live transcription and prompts to help you keep going.</p>
+          <p className="text-lg leading-relaxed text-ui-muted">Practise speaking continuously for two minutes, with live transcription and prompts to help you keep going.</p>
         </header>
 
         <ol className="space-y-8">
