@@ -5,7 +5,7 @@ ComfTalk is a web app for practising spoken English. It combines free-form speak
 ## Features
 
 - **Monologue practice:** Record a speaking session with live transcription, pause markers, filler-word counts, AI-generated topic prompts, and written coaching feedback.
-- **Accent practice:** Read a prompt aloud and review word-level feedback for American or British English. Feedback currently uses speech recognition results and pronunciation heuristics.
+- **Shadowing practice:** Input a short reference audio clip (up to 10 seconds), let the app analyze its transcript and speaking pace, practise shadowing until you have a take you like, and review word-by-word comparison, accuracy/pacing scores, and AI coaching feedback.
 - **Accounts and history:** Sign in to practise. Completed sessions, transcripts, scores, feedback, and recordings are saved to your account history.
 - **Audio playback and downloads:** Replay saved recordings from your dashboard or download takes directly after practising.
 
@@ -16,7 +16,7 @@ ComfTalk is a web app for practising spoken English. It combines free-form speak
 - **Database:** PostgreSQL
 - **Speech recognition:** Deepgram Nova-2 for streaming and recorded audio
 - **AI coaching:** Gemini by default; Ollama and OpenAI provider implementations are also available
-- **Audio storage:** S3-compatible object storage (e.g. Supabase Storage) in production, with automatic local-disk fallback (`backend/recordings` and `backend/accent_attempts`) for local development.
+- **Audio storage:** S3-compatible object storage (e.g. Supabase Storage) in production, with automatic local-disk fallback (`backend/recordings` and `backend/shadowing_attempts`) for local development.
 
 ## Requirements
 
@@ -130,7 +130,7 @@ A successful first assignment returns one row. A different primary admin
 already present causes the database to reject the update. Once the initial
 `primary_admin` is set, open **Profile → Admin Dashboard** (`/admin`) to promote or
 demote additional `admin` accounts, transfer primary admin ownership, inspect or
-delete accounts, and moderate saved monologue sessions and accent attempts.
+delete accounts, and moderate saved monologue sessions and shadowing attempts.
 
 ## Configuration
 

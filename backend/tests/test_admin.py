@@ -76,7 +76,7 @@ def test_update_user_role_blocks_self_change_and_promotes_user():
     )
     assert updated.role == "admin"
     assert updated.monologue_count == 3
-    assert updated.accent_count == 5
+    assert updated.shadowing_count == 5
     db.commit.assert_awaited_once()
 
 
@@ -160,23 +160,23 @@ def test_delete_user_account_enforces_role_boundaries_and_cleans_storage(monkeyp
     sess_paths_res = MagicMock()
     sess_paths_res.scalars.return_value.all.return_value = ["recordings/s1.webm"]
     att_paths_res = MagicMock()
-    att_paths_res.scalars.return_value.all.return_value = ["accent-attempts/a1.webm"]
+    att_paths_res.all.return_value = [("shadowing/user/a1.webm", "shadowing/ref/a1.mp3")]
     del_res = MagicMock()
     db.execute = AsyncMock(side_effect=[user_res, sess_paths_res, att_paths_res, del_res])
 
     deleted_sessions = []
-    deleted_accents = []
+    deleted_shadowings = []
 
     async def _del_sess(key: str) -> None:
         deleted_sessions.append(key)
 
-    async def _del_acc(key: str) -> None:
-        deleted_accents.append(key)
+    async def _del_shad(key: str) -> None:
+        deleted_shadowings.append(key)
 
     monkeypatch.setattr(admin_router.session_storage, "delete", _del_sess)
-    monkeypatch.setattr(admin_router.accent_storage, "delete", _del_acc)
+    monkeypatch.setattr(admin_router.shadowing_storage, "delete", _del_shad)
 
     resp = asyncio.run(admin_router.delete_user_account(user_id=20, admin=admin, db=db))
     assert resp.status_code == 204
     assert deleted_sessions == ["recordings/s1.webm"]
-    assert deleted_accents == ["accent-attempts/a1.webm"]
+    assert deleted_shadowings == ["shadowing/user/a1.webm", "shadowing/ref/a1.mp3"]

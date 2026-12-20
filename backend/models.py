@@ -42,8 +42,8 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
-    practice_attempts = relationship(
-        "PracticeAttempt", back_populates="user", cascade="all, delete-orphan"
+    shadowing_attempts = relationship(
+        "ShadowingAttempt", back_populates="user", cascade="all, delete-orphan"
     )
 
 
@@ -67,20 +67,45 @@ class Session(Base):
     user = relationship("User", back_populates="sessions")
 
 
-class PracticeAttempt(Base):
-    __tablename__ = "practice_attempts"
+class ShadowingAttempt(Base):
+    __tablename__ = "shadowing_attempts"
     __table_args__ = (
-        Index("ix_practice_attempts_user_id_created_at", "user_id", "created_at"),
+        Index("ix_shadowing_attempts_user_id_created_at", "user_id", "created_at"),
     )
 
     attempt_id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    accent_target = Column(String(32), nullable=False)
-    expected_text = Column(Text, nullable=False)
-    audio_path = Column(Text, nullable=True)
-    transcript_raw = Column(Text, nullable=True)
-    feedback_json = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    reference_transcript = Column(Text, nullable=False)
+    user_transcript = Column(Text, nullable=True)
+    reference_audio_path = Column(Text, nullable=True)
+    user_audio_path = Column(Text, nullable=True)
+    reference_duration_seconds = Column(Numeric(5, 2), nullable=True)
+    user_duration_seconds = Column(Numeric(5, 2), nullable=True)
+    reference_wpm = Column(Integer, nullable=True)
+    user_wpm = Column(Integer, nullable=True)
+    accuracy_score = Column(Numeric(5, 2), nullable=True)
+    pacing_score = Column(Numeric(5, 2), nullable=True)
     overall_score = Column(Numeric(5, 2), nullable=True)
+    word_feedback_json = Column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    feedback = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    user = relationship("User", back_populates="practice_attempts")
+    user = relationship("User", back_populates="shadowing_attempts")
+
+
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+    __table_args__ = (
+        Index("ix_activity_logs_created_at", "created_at"),
+        Index("ix_activity_logs_event_type_created_at", "event_type", "created_at"),
+        Index("ix_activity_logs_user_id", "user_id"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    event_type = Column(String(64), nullable=False)
+    path = Column(String(255), nullable=True)
+    details = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    user = relationship("User")

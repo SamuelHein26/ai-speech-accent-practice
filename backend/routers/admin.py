@@ -11,30 +11,34 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
-from models import PracticeAttempt, Session, User
+from models import ActivityLog, Session, ShadowingAttempt, User
 from schemas import (
-    AccentAttemptSummary,
-    AdminAccentAttemptItem,
-    AdminAccentAttemptListResponse,
+    AdminActivityItem,
+    AdminActivityListResponse,
     AdminDailyPoint,
     AdminOverview,
     AdminRoleUpdate,
     AdminSessionItem,
     AdminSessionListResponse,
+    AdminShadowingAttemptItem,
+    AdminShadowingAttemptListResponse,
+    AdminTopPageItem,
     AdminUserDetailResponse,
     AdminUserItem,
     AdminUserListResponse,
     SessionSummary,
+    ShadowingAttemptSummary,
 )
+from services.activity_service import log_activity
 from services.audio_storage import AudioStorage, StorageError, media_type_from_path
 from services.auth_service import require_admin, require_primary_admin
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
 session_storage = AudioStorage()
-accent_storage = AudioStorage(
-    prefix="accent-attempts",
-    local_dir=os.getenv("ACCENT_LOCAL_STORAGE", "accent_attempts"),
+shadowing_storage = AudioStorage(
+    prefix="shadowing",
+    local_dir=os.getenv("SHADOWING_LOCAL_STORAGE", "shadowing_attempts"),
 )
 
 
@@ -75,23 +79,19 @@ async def get_overview(
             .select_from(Session)
             .where(Session.audio_path.isnot(None), Session.audio_path != "")
             .scalar_subquery(),
-            select(func.count()).select_from(PracticeAttempt).scalar_subquery(),
+            select(func.count()).select_from(ShadowingAttempt).scalar_subquery(),
             select(func.count())
-            .select_from(PracticeAttempt)
-            .where(PracticeAttempt.created_at >= seven_days_ago)
+            .select_from(ShadowingAttempt)
+            .where(ShadowingAttempt.created_at >= seven_days_ago)
             .scalar_subquery(),
-            select(func.avg(PracticeAttempt.overall_score)).scalar_subquery(),
+            select(func.avg(ShadowingAttempt.overall_score)).scalar_subquery(),
+            select(func.avg(ShadowingAttempt.pacing_score)).scalar_subquery(),
             select(func.count())
-            .select_from(PracticeAttempt)
-            .where(PracticeAttempt.accent_target == "american")
-            .scalar_subquery(),
-            select(func.count())
-            .select_from(PracticeAttempt)
-            .where(PracticeAttempt.accent_target == "british")
-            .scalar_subquery(),
-            select(func.count())
-            .select_from(PracticeAttempt)
-            .where(PracticeAttempt.audio_path.isnot(None), PracticeAttempt.audio_path != "")
+            .select_from(ShadowingAttempt)
+            .where(
+                ShadowingAttempt.user_audio_path.isnot(None),
+                ShadowingAttempt.user_audio_path != "",
+            )
             .scalar_subquery(),
         )
     )
@@ -104,73 +104,150 @@ async def get_overview(
         total_speaking_seconds,
         avg_filler_words,
         archived_monologue_audio,
-        accent_attempts,
-        accent_attempts_7d,
-        avg_accent_score,
-        american_attempts,
-        british_attempts,
-        archived_accent_audio,
+        shadowing_attempts,
+        shadowing_attempts_7d,
+        avg_shadowing_score,
+        avg_pacing_score,
+        archived_shadowing_audio,
     ) = stats.one()
 
-    # Build 14-day daily activity buckets for charts and sparklines.
     day_buckets: dict[str, dict[str, int]] = {}
     for offset in range(14):
         day_str = (fourteen_days_start + timedelta(days=offset)).strftime("%Y-%m-%d")
-        day_buckets[day_str] = {"monologues": 0, "accents": 0, "users": 0}
+        day_buckets[day_str] = {"monologues": 0, "shadowings": 0, "users": 0, "page_views": 0}
 
     sess_day_col = func.date_trunc("day", Session.created_at)
-    sess_daily_rows = (
+    for day_dt, count in (
         await db.execute(
             select(sess_day_col.label("day"), func.count(Session.id))
             .where(Session.created_at >= fourteen_days_start)
             .group_by(sess_day_col)
         )
-    ).all()
-    for day_dt, count in sess_daily_rows:
+    ).all():
         if day_dt is not None:
             key = day_dt.strftime("%Y-%m-%d")
             if key in day_buckets:
                 day_buckets[key]["monologues"] = int(count)
 
-    att_day_col = func.date_trunc("day", PracticeAttempt.created_at)
-    att_daily_rows = (
+    att_day_col = func.date_trunc("day", ShadowingAttempt.created_at)
+    for day_dt, count in (
         await db.execute(
-            select(att_day_col.label("day"), func.count(PracticeAttempt.attempt_id))
-            .where(PracticeAttempt.created_at >= fourteen_days_start)
+            select(att_day_col.label("day"), func.count(ShadowingAttempt.attempt_id))
+            .where(ShadowingAttempt.created_at >= fourteen_days_start)
             .group_by(att_day_col)
         )
-    ).all()
-    for day_dt, count in att_daily_rows:
+    ).all():
         if day_dt is not None:
             key = day_dt.strftime("%Y-%m-%d")
             if key in day_buckets:
-                day_buckets[key]["accents"] = int(count)
+                day_buckets[key]["shadowings"] = int(count)
 
     user_day_col = func.date_trunc("day", User.created_at)
-    user_daily_rows = (
+    for day_dt, count in (
         await db.execute(
             select(user_day_col.label("day"), func.count(User.id))
             .where(User.created_at >= fourteen_days_start)
             .group_by(user_day_col)
         )
-    ).all()
-    for day_dt, count in user_daily_rows:
+    ).all():
         if day_dt is not None:
             key = day_dt.strftime("%Y-%m-%d")
             if key in day_buckets:
                 day_buckets[key]["users"] = int(count)
 
+    pv_day_col = func.date_trunc("day", ActivityLog.created_at)
+    for day_dt, count in (
+        await db.execute(
+            select(pv_day_col.label("day"), func.count(ActivityLog.id))
+            .where(
+                ActivityLog.event_type == "page_view",
+                ActivityLog.created_at >= fourteen_days_start,
+            )
+            .group_by(pv_day_col)
+        )
+    ).all():
+        if day_dt is not None:
+            key = day_dt.strftime("%Y-%m-%d")
+            if key in day_buckets:
+                day_buckets[key]["page_views"] = int(count)
+
     daily_activity = [
         AdminDailyPoint(
             date=day_str,
             monologues=vals["monologues"],
-            accents=vals["accents"],
+            shadowings=vals["shadowings"],
             users=vals["users"],
+            page_views=vals["page_views"],
         )
         for day_str, vals in day_buckets.items()
     ]
 
-    # Latest 5 users and latest 5 monologue sessions for overview activity cards.
+    activity_7d_stats = (
+        await db.execute(
+            select(
+                select(func.count(ActivityLog.id))
+                .where(
+                    ActivityLog.event_type == "page_view",
+                    ActivityLog.created_at >= seven_days_ago,
+                )
+                .scalar_subquery(),
+                select(func.count(func.distinct(ActivityLog.user_id)))
+                .where(
+                    ActivityLog.user_id.isnot(None),
+                    ActivityLog.created_at >= seven_days_ago,
+                )
+                .scalar_subquery(),
+            )
+        )
+    ).one()
+    page_views_7d, active_users_7d = int(activity_7d_stats[0] or 0), int(activity_7d_stats[1] or 0)
+
+    top_pages_rows = (
+        await db.execute(
+            select(ActivityLog.path, func.count(ActivityLog.id).label("views"))
+            .where(
+                ActivityLog.event_type == "page_view",
+                ActivityLog.path.isnot(None),
+                ActivityLog.created_at >= seven_days_ago,
+            )
+            .group_by(ActivityLog.path)
+            .order_by(func.count(ActivityLog.id).desc())
+            .limit(6)
+        )
+    ).all()
+    top_pages = [AdminTopPageItem(path=row.path, views=int(row.views)) for row in top_pages_rows]
+
+    recent_activity_rows = (
+        await db.execute(
+            select(
+                ActivityLog.id,
+                ActivityLog.event_type,
+                ActivityLog.path,
+                ActivityLog.details,
+                ActivityLog.user_id,
+                User.username,
+                User.email,
+                ActivityLog.created_at,
+            )
+            .outerjoin(User, User.id == ActivityLog.user_id)
+            .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+            .limit(8)
+        )
+    ).all()
+    recent_activity = [
+        AdminActivityItem(
+            id=row.id,
+            event_type=row.event_type,
+            path=row.path,
+            details=row.details,
+            user_id=row.user_id,
+            username=row.username,
+            email=row.email,
+            created_at=row.created_at,
+        )
+        for row in recent_activity_rows
+    ]
+
     sess_counts = (
         select(Session.user_id, func.count(Session.id).label("monologue_count"))
         .group_by(Session.user_id)
@@ -178,10 +255,10 @@ async def get_overview(
     )
     att_counts = (
         select(
-            PracticeAttempt.user_id,
-            func.count(PracticeAttempt.attempt_id).label("accent_count"),
+            ShadowingAttempt.user_id,
+            func.count(ShadowingAttempt.attempt_id).label("shadowing_count"),
         )
-        .group_by(PracticeAttempt.user_id)
+        .group_by(ShadowingAttempt.user_id)
         .subquery()
     )
     recent_user_rows = (
@@ -193,7 +270,7 @@ async def get_overview(
                 User.role,
                 User.created_at,
                 func.coalesce(sess_counts.c.monologue_count, 0).label("monologue_count"),
-                func.coalesce(att_counts.c.accent_count, 0).label("accent_count"),
+                func.coalesce(att_counts.c.shadowing_count, 0).label("shadowing_count"),
             )
             .outerjoin(sess_counts, sess_counts.c.user_id == User.id)
             .outerjoin(att_counts, att_counts.c.user_id == User.id)
@@ -209,7 +286,7 @@ async def get_overview(
             role=row.role,
             created_at=row.created_at,
             monologue_count=int(row.monologue_count or 0),
-            accent_count=int(row.accent_count or 0),
+            shadowing_count=int(row.shadowing_count or 0),
         )
         for row in recent_user_rows
     ]
@@ -261,15 +338,89 @@ async def get_overview(
         total_speaking_seconds=int(total_speaking_seconds or 0),
         avg_filler_words=round(float(avg_filler_words), 1) if avg_filler_words is not None else None,
         archived_monologue_audio=archived_monologue_audio,
-        accent_attempts=accent_attempts,
-        accent_attempts_7d=accent_attempts_7d,
-        avg_accent_score=round(float(avg_accent_score), 1) if avg_accent_score is not None else None,
-        american_attempts=american_attempts,
-        british_attempts=british_attempts,
-        archived_accent_audio=archived_accent_audio,
+        shadowing_attempts=shadowing_attempts,
+        shadowing_attempts_7d=shadowing_attempts_7d,
+        avg_shadowing_score=(
+            round(float(avg_shadowing_score), 1) if avg_shadowing_score is not None else None
+        ),
+        avg_pacing_score=(
+            round(float(avg_pacing_score), 1) if avg_pacing_score is not None else None
+        ),
+        archived_shadowing_audio=archived_shadowing_audio,
+        page_views_7d=page_views_7d,
+        active_users_7d=active_users_7d,
+        top_pages=top_pages,
+        recent_activity=recent_activity,
         daily_activity=daily_activity,
         recent_users=recent_users,
         recent_sessions=recent_sessions,
+    )
+
+
+@router.get("/activity", response_model=AdminActivityListResponse)
+async def list_website_activity(
+    event_type: Optional[str] = Query(default=None, max_length=64),
+    search: Optional[str] = Query(default=None, max_length=150),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=15, ge=1, le=50),
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    filters = []
+    if event_type and event_type.strip():
+        filters.append(ActivityLog.event_type == event_type.strip())
+    if search and search.strip():
+        pattern = f"%{_escape_like(search.strip())}%"
+        filters.append(
+            or_(
+                User.username.ilike(pattern, escape="\\"),
+                User.email.ilike(pattern, escape="\\"),
+                ActivityLog.path.ilike(pattern, escape="\\"),
+                ActivityLog.details.ilike(pattern, escape="\\"),
+            )
+        )
+
+    total_stmt = select(func.count(ActivityLog.id)).outerjoin(User, User.id == ActivityLog.user_id)
+    if filters:
+        total_stmt = total_stmt.where(*filters)
+    total = (await db.execute(total_stmt)).scalar_one()
+
+    stmt = (
+        select(
+            ActivityLog.id,
+            ActivityLog.event_type,
+            ActivityLog.path,
+            ActivityLog.details,
+            ActivityLog.user_id,
+            User.username,
+            User.email,
+            ActivityLog.created_at,
+        )
+        .outerjoin(User, User.id == ActivityLog.user_id)
+        .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+    )
+    if filters:
+        stmt = stmt.where(*filters)
+    stmt = stmt.offset((page - 1) * page_size).limit(page_size)
+
+    rows = (await db.execute(stmt)).all()
+    return AdminActivityListResponse(
+        items=[
+            AdminActivityItem(
+                id=row.id,
+                event_type=row.event_type,
+                path=row.path,
+                details=row.details,
+                user_id=row.user_id,
+                username=row.username,
+                email=row.email,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+        total=total,
+        page=page,
+        page_size=page_size,
     )
 
 
@@ -312,15 +463,15 @@ async def list_users(
     )
     att_counts = (
         select(
-            PracticeAttempt.user_id,
-            func.count(PracticeAttempt.attempt_id).label("accent_count"),
+            ShadowingAttempt.user_id,
+            func.count(ShadowingAttempt.attempt_id).label("shadowing_count"),
         )
-        .group_by(PracticeAttempt.user_id)
+        .group_by(ShadowingAttempt.user_id)
         .subquery()
     )
 
     monologue_col = func.coalesce(sess_counts.c.monologue_count, 0).label("monologue_count")
-    accent_col = func.coalesce(att_counts.c.accent_count, 0).label("accent_count")
+    shadowing_col = func.coalesce(att_counts.c.shadowing_count, 0).label("shadowing_count")
 
     stmt = (
         select(
@@ -330,7 +481,7 @@ async def list_users(
             User.role,
             User.created_at,
             monologue_col,
-            accent_col,
+            shadowing_col,
         )
         .outerjoin(sess_counts, sess_counts.c.user_id == User.id)
         .outerjoin(att_counts, att_counts.c.user_id == User.id)
@@ -341,7 +492,7 @@ async def list_users(
     if sort == "oldest":
         stmt = stmt.order_by(User.created_at.asc(), User.id.asc())
     elif sort == "most_active":
-        stmt = stmt.order_by((monologue_col + accent_col).desc(), User.created_at.desc())
+        stmt = stmt.order_by((monologue_col + shadowing_col).desc(), User.created_at.desc())
     else:
         stmt = stmt.order_by(User.created_at.desc(), User.id.desc())
 
@@ -357,7 +508,7 @@ async def list_users(
                 role=row.role,
                 created_at=row.created_at,
                 monologue_count=int(row.monologue_count or 0),
-                accent_count=int(row.accent_count or 0),
+                shadowing_count=int(row.shadowing_count or 0),
             )
             for row in rows
         ],
@@ -381,8 +532,8 @@ async def get_user_detail(
         await db.execute(
             select(
                 select(func.count(Session.id)).where(Session.user_id == user_id).scalar_subquery(),
-                select(func.count(PracticeAttempt.attempt_id))
-                .where(PracticeAttempt.user_id == user_id)
+                select(func.count(ShadowingAttempt.attempt_id))
+                .where(ShadowingAttempt.user_id == user_id)
                 .scalar_subquery(),
             )
         )
@@ -399,9 +550,9 @@ async def get_user_detail(
 
     recent_attempts_rows = (
         await db.execute(
-            select(PracticeAttempt)
-            .where(PracticeAttempt.user_id == user_id)
-            .order_by(PracticeAttempt.created_at.desc())
+            select(ShadowingAttempt)
+            .where(ShadowingAttempt.user_id == user_id)
+            .order_by(ShadowingAttempt.created_at.desc())
             .limit(5)
         )
     ).scalars().all()
@@ -414,7 +565,7 @@ async def get_user_detail(
             role=user.role,
             created_at=user.created_at,
             monologue_count=int(counts[0] or 0),
-            accent_count=int(counts[1] or 0),
+            shadowing_count=int(counts[1] or 0),
         ),
         recent_sessions=[
             SessionSummary(
@@ -430,15 +581,30 @@ async def get_user_detail(
             for s in recent_sessions_rows
         ],
         recent_attempts=[
-            AccentAttemptSummary(
+            ShadowingAttemptSummary(
                 attempt_id=str(a.attempt_id),
                 created_at=a.created_at,
-                accent_target=a.accent_target,
-                expected_text=a.expected_text,
-                score=float(a.overall_score) if a.overall_score is not None else None,
-                transcript=a.transcript_raw,
-                words=a.feedback_json if isinstance(a.feedback_json, list) else [],
-                audio_available=bool(a.audio_path),
+                reference_transcript=a.reference_transcript,
+                user_transcript=a.user_transcript,
+                reference_duration_seconds=(
+                    float(a.reference_duration_seconds)
+                    if a.reference_duration_seconds is not None
+                    else None
+                ),
+                user_duration_seconds=(
+                    float(a.user_duration_seconds)
+                    if a.user_duration_seconds is not None
+                    else None
+                ),
+                reference_wpm=a.reference_wpm,
+                user_wpm=a.user_wpm,
+                accuracy_score=float(a.accuracy_score) if a.accuracy_score is not None else None,
+                pacing_score=float(a.pacing_score) if a.pacing_score is not None else None,
+                overall_score=float(a.overall_score) if a.overall_score is not None else None,
+                words=a.word_feedback_json if isinstance(a.word_feedback_json, list) else [],
+                feedback=a.feedback,
+                user_audio_available=bool(a.user_audio_path),
+                reference_audio_available=bool(a.reference_audio_path),
             )
             for a in recent_attempts_rows
         ],
@@ -469,6 +635,13 @@ async def update_user_role(
         )
 
     target.role = payload.role
+    await log_activity(
+        db,
+        event_type="role_changed",
+        user_id=primary_admin.id,
+        path="/admin",
+        details=f"Changed {target.username} role to {payload.role}",
+    )
     await db.commit()
     await db.refresh(target)
 
@@ -476,8 +649,8 @@ async def update_user_role(
         await db.execute(
             select(
                 select(func.count(Session.id)).where(Session.user_id == user_id).scalar_subquery(),
-                select(func.count(PracticeAttempt.attempt_id))
-                .where(PracticeAttempt.user_id == user_id)
+                select(func.count(ShadowingAttempt.attempt_id))
+                .where(ShadowingAttempt.user_id == user_id)
                 .scalar_subquery(),
             )
         )
@@ -490,7 +663,7 @@ async def update_user_role(
         role=target.role,
         created_at=target.created_at,
         monologue_count=int(counts[0] or 0),
-        accent_count=int(counts[1] or 0),
+        shadowing_count=int(counts[1] or 0),
     )
 
 
@@ -510,8 +683,6 @@ async def transfer_primary_admin(
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
 
-    # Execute in deterministic statement order so the partial unique index
-    # `uq_users_primary_admin` is never violated mid-transaction.
     await db.execute(
         update(User)
         .where(User.id == primary_admin.id, User.role == "primary_admin")
@@ -522,6 +693,13 @@ async def transfer_primary_admin(
         .where(User.id == target.id)
         .values(role="primary_admin")
     )
+    await log_activity(
+        db,
+        event_type="primary_transferred",
+        user_id=primary_admin.id,
+        path="/admin",
+        details=f"Transferred primary admin ownership to {target.username}",
+    )
     await db.commit()
     await db.refresh(target)
 
@@ -529,8 +707,8 @@ async def transfer_primary_admin(
         await db.execute(
             select(
                 select(func.count(Session.id)).where(Session.user_id == user_id).scalar_subquery(),
-                select(func.count(PracticeAttempt.attempt_id))
-                .where(PracticeAttempt.user_id == user_id)
+                select(func.count(ShadowingAttempt.attempt_id))
+                .where(ShadowingAttempt.user_id == user_id)
                 .scalar_subquery(),
             )
         )
@@ -543,7 +721,7 @@ async def transfer_primary_admin(
         role=target.role,
         created_at=target.created_at,
         monologue_count=int(counts[0] or 0),
-        accent_count=int(counts[1] or 0),
+        shadowing_count=int(counts[1] or 0),
     )
 
 
@@ -585,32 +763,39 @@ async def delete_user_account(
         )
     ).scalars().all()
 
-    attempt_paths = (
+    shadowing_rows = (
         await db.execute(
-            select(PracticeAttempt.audio_path).where(
-                PracticeAttempt.user_id == user_id,
-                PracticeAttempt.audio_path.isnot(None),
-                PracticeAttempt.audio_path != "",
+            select(ShadowingAttempt.user_audio_path, ShadowingAttempt.reference_audio_path).where(
+                ShadowingAttempt.user_id == user_id
             )
         )
-    ).scalars().all()
+    ).all()
+    shadowing_paths = [
+        p for row in shadowing_rows for p in (row[0], row[1]) if p
+    ]
 
+    deleted_username = target.username
     await db.execute(delete(User).where(User.id == user_id))
+    await log_activity(
+        db,
+        event_type="user_deleted",
+        user_id=admin.id,
+        path="/admin",
+        details=f"Deleted account {deleted_username}",
+    )
     await db.commit()
 
-    # Best-effort cleanup of archived audio files after DB deletion succeeds.
     for path in session_paths:
         if path:
             try:
                 await session_storage.delete(path)
             except Exception:
                 pass
-    for path in attempt_paths:
-        if path:
-            try:
-                await accent_storage.delete(path)
-            except Exception:
-                pass
+    for path in shadowing_paths:
+        try:
+            await shadowing_storage.delete(path)
+        except Exception:
+            pass
 
     return Response(status_code=204)
 
@@ -752,14 +937,13 @@ async def admin_delete_session(
 
 
 # ---------------------------------------------------------------------------
-# Accent Attempts Moderation
+# Shadowing Attempts Moderation
 # ---------------------------------------------------------------------------
 
 
-@router.get("/accent-attempts", response_model=AdminAccentAttemptListResponse)
-async def list_all_accent_attempts(
+@router.get("/shadowing-attempts", response_model=AdminShadowingAttemptListResponse)
+async def list_all_shadowing_attempts(
     search: Optional[str] = Query(default=None, max_length=200),
-    accent: Optional[Literal["american", "british"]] = Query(default=None),
     user_id: Optional[int] = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=50),
@@ -768,22 +952,20 @@ async def list_all_accent_attempts(
 ):
     filters = []
     if user_id is not None:
-        filters.append(PracticeAttempt.user_id == user_id)
-    if accent:
-        filters.append(PracticeAttempt.accent_target == accent)
+        filters.append(ShadowingAttempt.user_id == user_id)
     if search and search.strip():
         pattern = f"%{_escape_like(search.strip())}%"
         filters.append(
             or_(
                 User.username.ilike(pattern, escape="\\"),
                 User.email.ilike(pattern, escape="\\"),
-                PracticeAttempt.expected_text.ilike(pattern, escape="\\"),
-                PracticeAttempt.transcript_raw.ilike(pattern, escape="\\"),
+                ShadowingAttempt.reference_transcript.ilike(pattern, escape="\\"),
+                ShadowingAttempt.user_transcript.ilike(pattern, escape="\\"),
             )
         )
 
-    total_stmt = select(func.count(PracticeAttempt.attempt_id)).join(
-        User, User.id == PracticeAttempt.user_id
+    total_stmt = select(func.count(ShadowingAttempt.attempt_id)).join(
+        User, User.id == ShadowingAttempt.user_id
     )
     if filters:
         total_stmt = total_stmt.where(*filters)
@@ -791,42 +973,59 @@ async def list_all_accent_attempts(
 
     stmt = (
         select(
-            PracticeAttempt.attempt_id,
-            PracticeAttempt.user_id,
+            ShadowingAttempt,
             User.username,
             User.email,
-            PracticeAttempt.created_at,
-            PracticeAttempt.accent_target,
-            PracticeAttempt.expected_text,
-            PracticeAttempt.overall_score,
-            PracticeAttempt.transcript_raw,
-            PracticeAttempt.feedback_json,
-            PracticeAttempt.audio_path,
         )
-        .join(User, User.id == PracticeAttempt.user_id)
-        .order_by(PracticeAttempt.created_at.desc())
+        .join(User, User.id == ShadowingAttempt.user_id)
+        .order_by(ShadowingAttempt.created_at.desc())
     )
     if filters:
         stmt = stmt.where(*filters)
     stmt = stmt.offset((page - 1) * page_size).limit(page_size)
 
     rows = (await db.execute(stmt)).all()
-    return AdminAccentAttemptListResponse(
+    return AdminShadowingAttemptListResponse(
         items=[
-            AdminAccentAttemptItem(
-                attempt_id=str(row.attempt_id),
-                user_id=row.user_id,
-                username=row.username,
-                email=row.email,
-                created_at=row.created_at,
-                accent_target=row.accent_target,
-                expected_text=row.expected_text,
-                score=float(row.overall_score) if row.overall_score is not None else None,
-                transcript=row.transcript_raw,
-                words=row.feedback_json if isinstance(row.feedback_json, list) else [],
-                audio_available=bool(row.audio_path),
+            AdminShadowingAttemptItem(
+                attempt_id=str(attempt.attempt_id),
+                user_id=attempt.user_id,
+                username=username,
+                email=email,
+                created_at=attempt.created_at,
+                reference_transcript=attempt.reference_transcript,
+                user_transcript=attempt.user_transcript,
+                reference_duration_seconds=(
+                    float(attempt.reference_duration_seconds)
+                    if attempt.reference_duration_seconds is not None
+                    else None
+                ),
+                user_duration_seconds=(
+                    float(attempt.user_duration_seconds)
+                    if attempt.user_duration_seconds is not None
+                    else None
+                ),
+                reference_wpm=attempt.reference_wpm,
+                user_wpm=attempt.user_wpm,
+                accuracy_score=(
+                    float(attempt.accuracy_score) if attempt.accuracy_score is not None else None
+                ),
+                pacing_score=(
+                    float(attempt.pacing_score) if attempt.pacing_score is not None else None
+                ),
+                overall_score=(
+                    float(attempt.overall_score) if attempt.overall_score is not None else None
+                ),
+                words=(
+                    attempt.word_feedback_json
+                    if isinstance(attempt.word_feedback_json, list)
+                    else []
+                ),
+                feedback=attempt.feedback,
+                user_audio_available=bool(attempt.user_audio_path),
+                reference_audio_available=bool(attempt.reference_audio_path),
             )
-            for row in rows
+            for attempt, username, email in rows
         ],
         total=total,
         page=page,
@@ -834,59 +1033,66 @@ async def list_all_accent_attempts(
     )
 
 
-@router.get("/accent-attempts/{attempt_id}/audio")
-async def admin_get_accent_audio(
+@router.get("/shadowing-attempts/{attempt_id}/audio")
+async def admin_get_shadowing_audio(
     attempt_id: uuid.UUID,
+    kind: Literal["user", "reference"] = Query(default="user"),
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     attempt = (
-        await db.execute(select(PracticeAttempt).where(PracticeAttempt.attempt_id == attempt_id))
+        await db.execute(
+            select(ShadowingAttempt).where(ShadowingAttempt.attempt_id == attempt_id)
+        )
     ).scalar_one_or_none()
     if not attempt:
-        raise HTTPException(status_code=404, detail="Recording not found.")
-    if not attempt.audio_path:
+        raise HTTPException(status_code=404, detail="Shadowing attempt not found.")
+
+    audio_path = attempt.user_audio_path if kind == "user" else attempt.reference_audio_path
+    if not audio_path:
         raise HTTPException(status_code=404, detail="Audio file unavailable.")
 
     try:
-        audio_bytes = await accent_storage.download(attempt.audio_path)
+        audio_bytes = await shadowing_storage.download(audio_path)
     except StorageError as exc:
         if str(exc) == "Audio file unavailable":
             raise HTTPException(status_code=404, detail="Audio file unavailable.") from exc
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    media_type = media_type_from_path(attempt.audio_path)
-    suffix = Path(attempt.audio_path).suffix or ".webm"
+    media_type = media_type_from_path(audio_path)
+    suffix = Path(audio_path).suffix or ".webm"
     return Response(
         content=audio_bytes,
         media_type=media_type,
         headers={
             "Cache-Control": "no-store",
-            "Content-Disposition": f"inline; filename={attempt.attempt_id}{suffix}",
+            "Content-Disposition": f"inline; filename=shadowing-{kind}-{attempt.attempt_id}{suffix}",
             "Content-Length": str(len(audio_bytes)),
         },
     )
 
 
-@router.delete("/accent-attempts/{attempt_id}", status_code=204)
-async def admin_delete_accent_attempt(
+@router.delete("/shadowing-attempts/{attempt_id}", status_code=204)
+async def admin_delete_shadowing_attempt(
     attempt_id: uuid.UUID,
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     attempt = (
-        await db.execute(select(PracticeAttempt).where(PracticeAttempt.attempt_id == attempt_id))
+        await db.execute(
+            select(ShadowingAttempt).where(ShadowingAttempt.attempt_id == attempt_id)
+        )
     ).scalar_one_or_none()
     if not attempt:
-        raise HTTPException(status_code=404, detail="Recording not found.")
+        raise HTTPException(status_code=404, detail="Shadowing attempt not found.")
 
-    audio_path = attempt.audio_path
+    paths = [p for p in (attempt.user_audio_path, attempt.reference_audio_path) if p]
     await db.delete(attempt)
     await db.commit()
 
-    if audio_path:
+    for path in paths:
         try:
-            await accent_storage.delete(audio_path)
+            await shadowing_storage.delete(path)
         except Exception:
             pass
 

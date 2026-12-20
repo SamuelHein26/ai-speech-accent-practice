@@ -48,7 +48,7 @@ export default function Home() {
           </PracticeLink>
 
           <PracticeLink
-            href="/accent"
+            href="/shadowing"
             className={cardClass}
           >
             <div className={iconClass}>
@@ -69,11 +69,11 @@ export default function Home() {
             </div>
 
             <h2 className="mb-2 flex min-h-10 items-center text-sm font-semibold leading-tight transition-colors group-hover:text-ui-sage sm:min-h-0 sm:text-2xl">
-              Accent Training
+              Shadowing Mode
             </h2>
 
             <p className="max-w-xs text-xs leading-relaxed text-ui-muted sm:text-base">
-              Read a short phrase and get feedback on your American or British English.
+              Upload or record a 10-second clip, shadow it back, and compare your speech and pacing.
             </p>
           </PracticeLink>
         </div>

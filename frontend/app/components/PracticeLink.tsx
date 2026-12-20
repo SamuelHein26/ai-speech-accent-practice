@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import PracticeSignInDialog from "./PracticeSignInDialog";
 
 export default function PracticeLink({ href, className, children }: {
-  href: "/monologue" | "/accent";
+  href: "/monologue" | "/shadowing";
   className: string;
   children: ReactNode;
 }) {

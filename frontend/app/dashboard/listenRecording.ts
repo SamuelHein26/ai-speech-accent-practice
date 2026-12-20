@@ -9,9 +9,9 @@ export class AuthExpiredError extends Error {
 
 const BASE_URL = API_BASE || "http://127.0.0.1:8000";
 
-export type AccentWordFeedbackItem = {
+export type ShadowingWordFeedbackItem = {
   text: string;
-  status: "ok" | "bad" | "accent_mismatch";
+  status: "match" | "unclear" | "mismatch" | "missing";
   note?: string | null;
   spoken?: string | null;
   confidence?: number | null;
@@ -28,15 +28,22 @@ export type SessionSummaryResponse = {
   audio_available: boolean;
 };
 
-export type AccentAttemptSummaryResponse = {
+export type ShadowingAttemptSummaryResponse = {
   attempt_id: string;
   created_at: string;
-  accent_target: string;
-  expected_text?: string | null;
-  score: number | null;
-  transcript: string | null;
-  words?: AccentWordFeedbackItem[];
-  audio_available: boolean;
+  reference_transcript: string;
+  user_transcript: string | null;
+  reference_duration_seconds: number | null;
+  user_duration_seconds: number | null;
+  reference_wpm: number | null;
+  user_wpm: number | null;
+  accuracy_score: number | null;
+  pacing_score: number | null;
+  overall_score: number | null;
+  words?: ShadowingWordFeedbackItem[];
+  feedback?: string | null;
+  user_audio_available: boolean;
+  reference_audio_available: boolean;
 };
 
 export type AudioFetchResult = {
@@ -117,17 +124,26 @@ export async function fetchMonologueRecording(sessionId: string, token: string) 
   return { summary, ...audio };
 }
 
-export async function fetchAccentRecording(attemptId: string, token: string) {
-  const summary = await fetchJsonWithAuth<AccentAttemptSummaryResponse>(
-    `/accent/${attemptId}`,
+export async function fetchShadowingRecording(
+  attemptId: string,
+  token: string,
+  kind: "user" | "reference" = "user"
+) {
+  const summary = await fetchJsonWithAuth<ShadowingAttemptSummaryResponse>(
+    `/shadowing/${attemptId}`,
     token
   );
 
-  if (!summary.audio_available) {
-    throw new Error("Audio unavailable for this attempt.");
+  const available =
+    kind === "user" ? summary.user_audio_available : summary.reference_audio_available;
+  if (!available) {
+    throw new Error(
+      kind === "user"
+        ? "Your recording is unavailable for this attempt."
+        : "Reference audio is unavailable for this attempt."
+    );
   }
 
-  const audio = await fetchAudioWithAuth(`/accent/${attemptId}/audio`, token);
-
+  const audio = await fetchAudioWithAuth(`/shadowing/${attemptId}/audio?kind=${kind}`, token);
   return { summary, ...audio };
 }

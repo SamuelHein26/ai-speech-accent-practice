@@ -25,7 +25,7 @@ export default function Footer() {
         </div>
 
         <p className="text-xs text-ui-muted">
-          © {new Date().getFullYear()} ComfTalk — AI Speech & Accent Practice. All rights reserved.
+          © {new Date().getFullYear()} ComfTalk — AI Speech & Shadowing Practice. All rights reserved.
         </p>
       </div>
     </footer>

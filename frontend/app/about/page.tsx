@@ -14,11 +14,11 @@ export default function AboutPage() {
         <section className="space-y-4">
           <h2 className="text-xl font-semibold text-ui-accent">Practice that fits your goal</h2>
           <p className="leading-relaxed text-ui-muted">
-            Use Monologue Mode to speak freely and work on keeping a thought going. Choose Accent Training to practise a short phrase and review word-level pronunciation feedback for American or British English.
+            Use Monologue Mode to speak freely and work on keeping a thought going. Choose Shadowing Mode to input a short 10-second reference clip, shadow it back until you have a take you like, and review detailed word, pacing, and coaching feedback.
           </p>
           <div className="flex flex-wrap gap-x-6 gap-y-3 pt-1 text-sm font-semibold">
             <Link href="/about/monologue" className="text-ui-sage hover:underline">How Monologue Mode works</Link>
-            <Link href="/about/accent" className="text-ui-sage hover:underline">How Accent Training works</Link>
+            <Link href="/about/shadowing" className="text-ui-sage hover:underline">How Shadowing Mode works</Link>
           </div>
         </section>
 

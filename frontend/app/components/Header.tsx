@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { API_BASE } from "../lib/api";
 import { loginHref } from "../lib/auth";
+import ConfirmDialog from "./ConfirmDialog";
 import ThemeToggle from "./ThemeToggle";
 import { useRouter, usePathname } from "next/navigation";
 
@@ -11,7 +12,9 @@ export default function Header() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [accountName, setAccountName] = useState<string | null>(null);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const router = useRouter();
   const pathname = usePathname();
   const profileRef = useRef<HTMLDivElement | null>(null);
@@ -52,6 +55,7 @@ export default function Header() {
       setIsLoggedIn(!!token);
       if (!token) {
         setIsAdmin(false);
+        setAccountName(null);
         return;
       }
 
@@ -63,16 +67,23 @@ export default function Header() {
       })
         .then(async (response) => {
           if (!response.ok) {
-            if (!controller.signal.aborted) setIsAdmin(false);
+            if (!controller.signal.aborted) {
+              setIsAdmin(false);
+              setAccountName(null);
+            }
             return;
           }
-          const data = (await response.json()) as { role?: string };
+          const data = (await response.json()) as { role?: string; username?: string };
           if (!controller.signal.aborted) {
             setIsAdmin(data.role === "admin" || data.role === "primary_admin");
+            setAccountName(data.username ?? null);
           }
         })
         .catch(() => {
-          if (!controller.signal.aborted) setIsAdmin(false);
+          if (!controller.signal.aborted) {
+            setIsAdmin(false);
+            setAccountName(null);
+          }
         });
     };
 
@@ -93,9 +104,10 @@ export default function Header() {
     return null;
   }
 
-  const handleLogout = () => {
+  const confirmLogout = () => {
     localStorage.removeItem("token");
     window.dispatchEvent(new Event("authChange"));
+    setLogoutConfirmOpen(false);
     setIsProfileOpen(false);
     router.push("/");
   };
@@ -143,7 +155,7 @@ export default function Header() {
           </summary>
           <div className="absolute right-0 top-full z-50 mt-3 w-56 rounded-xl border border-ui-border bg-ui-surface p-2 shadow-xl">
             <Link href="/about/monologue" aria-current={pathname === "/about/monologue" ? "page" : undefined} className="block rounded-lg px-3 py-2 text-sm text-ui-text transition hover:bg-brand-sage/10 hover:text-ui-sage">Monologue guide</Link>
-            <Link href="/about/accent" aria-current={pathname === "/about/accent" ? "page" : undefined} className="block rounded-lg px-3 py-2 text-sm text-ui-text transition hover:bg-brand-sage/10 hover:text-ui-sage">Accent Training guide</Link>
+            <Link href="/about/shadowing" aria-current={pathname === "/about/shadowing" ? "page" : undefined} className="block rounded-lg px-3 py-2 text-sm text-ui-text transition hover:bg-brand-sage/10 hover:text-ui-sage">Shadowing guide</Link>
           </div>
         </details>
 
@@ -156,22 +168,44 @@ export default function Header() {
         {isLoggedIn ? (
           <div className="relative">
             <button
+              type="button"
               onClick={() => setIsProfileOpen(!isProfileOpen)}
               aria-expanded={isProfileOpen}
-              className="focus:outline-none bg-brand-secondary hover:bg-brand-sage hover:text-brand-on-sage text-ui-on-brand font-medium rounded-full px-4 py-2.5 text-sm transition cursor-pointer"
+              aria-label={accountName ? `Account menu for ${accountName}` : "Account menu"}
+              title={accountName ?? "Account"}
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border-2 border-brand-secondary/50 bg-brand-secondary/15 text-ui-accent shadow-xs transition hover:border-brand-sage hover:bg-brand-sage/20 hover:text-ui-sage focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-sage"
             >
-              Profile
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+                className="h-5 w-5"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M7.5 6a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0ZM3.751 20.105a8.25 8.25 0 0 1 16.498 0 .75.75 0 0 1-.437.695A18.683 18.683 0 0 1 12 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 0 1-.437-.695Z"
+                  clipRule="evenodd"
+                />
+              </svg>
             </button>
 
             {isProfileOpen && (
-              <div className="absolute right-0 mt-2 w-44 rounded-xl border border-ui-border bg-ui-surface py-1.5 shadow-lg z-50">
+              <div className="absolute right-0 mt-2 w-48 rounded-xl border border-ui-border bg-ui-surface py-1.5 shadow-lg z-50">
+                {accountName && (
+                  <div className="border-b border-ui-border px-4 py-2">
+                    <p className="truncate text-xs font-semibold text-ui-text">{accountName}</p>
+                  </div>
+                )}
                 <button
+                  type="button"
                   onClick={() => { setIsProfileOpen(false); router.push("/profile"); }}
                   className="block w-full cursor-pointer text-left px-4 py-2 text-sm text-ui-text hover:bg-brand-sage/10 transition"
                 >
                   View Profile
                 </button>
                 <button
+                  type="button"
                   onClick={() => { setIsProfileOpen(false); router.push("/dashboard"); }}
                   className="block w-full cursor-pointer text-left px-4 py-2 text-sm text-ui-text hover:bg-brand-sage/10 transition"
                 >
@@ -179,6 +213,7 @@ export default function Header() {
                 </button>
                 {isAdmin && (
                   <button
+                    type="button"
                     onClick={() => { setIsProfileOpen(false); router.push("/admin"); }}
                     className="block w-full cursor-pointer text-left px-4 py-2 text-sm font-semibold text-ui-sage hover:bg-brand-sage/10 transition"
                   >
@@ -187,7 +222,11 @@ export default function Header() {
                 )}
                 <div className="my-1 border-t border-ui-border" />
                 <button
-                  onClick={handleLogout}
+                  type="button"
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    setLogoutConfirmOpen(true);
+                  }}
                   className="block w-full cursor-pointer text-left px-4 py-2 text-sm text-ui-accent hover:bg-brand-sage/10 transition"
                 >
                   Logout
@@ -275,13 +314,22 @@ export default function Header() {
               <summary className="cursor-pointer list-none px-4 py-2 font-semibold text-ui-text">How it works</summary>
               <div className="mt-1 flex flex-col gap-1 pl-3">
                 <Link href="/about/monologue" aria-current={pathname === "/about/monologue" ? "page" : undefined} onClick={() => setIsMenuOpen(false)} className="rounded-lg px-4 py-2 text-sm text-ui-muted transition hover:bg-brand-sage/10 hover:text-ui-sage">Monologue guide</Link>
-                <Link href="/about/accent" aria-current={pathname === "/about/accent" ? "page" : undefined} onClick={() => setIsMenuOpen(false)} className="rounded-lg px-4 py-2 text-sm text-ui-muted transition hover:bg-brand-sage/10 hover:text-ui-sage">Accent Training guide</Link>
+                <Link href="/about/shadowing" aria-current={pathname === "/about/shadowing" ? "page" : undefined} onClick={() => setIsMenuOpen(false)} className="rounded-lg px-4 py-2 text-sm text-ui-muted transition hover:bg-brand-sage/10 hover:text-ui-sage">Shadowing guide</Link>
               </div>
             </details>
           </nav>
         </div>
       )}
 
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        title="Log out of ComfTalk?"
+        description="You will need to sign in again to practise or view your saved recordings."
+        confirmLabel="Log out"
+        tone="danger"
+        onConfirm={confirmLogout}
+        onCancel={() => setLogoutConfirmOpen(false)}
+      />
     </header>
   );
 }

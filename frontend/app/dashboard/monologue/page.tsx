@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
+import ConfirmDialog from "../../components/ConfirmDialog";
 import { API_BASE as ENV_API_BASE } from "../../lib/api";
 import {
   AuthExpiredError,
@@ -139,6 +140,7 @@ export default function MonologueDashboardPage() {
   >({});
   const audioSourcesRef = useRef<Record<string, { url: string; mimeType: string | null }>>({});
   const pendingRevokesRef = useRef<string[]>([]);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -346,48 +348,45 @@ export default function MonologueDashboardPage() {
     [handleSessionExpired, upsertAudioSource]
   );
 
-  const handleDeleteRecording = useCallback(
-    async (sessionId: string) => {
-      if (!window.confirm("Delete this monologue session and its saved recording? This cannot be undone.")) {
-        return;
+  const confirmDeleteRecording = useCallback(async () => {
+    if (!pendingDeleteId) return;
+    const sessionId = pendingDeleteId;
+    const token = localStorage.getItem("token");
+    if (!token) {
+      setPendingDeleteId(null);
+      setDeleteError("Please log in again to delete recordings.");
+      return;
+    }
+
+    setDeleteError(null);
+    setDeletingId(sessionId);
+
+    try {
+      const response = await fetch(`${API_BASE}/session/${sessionId}`, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      });
+
+      if (response.status === 401) {
+        handleSessionExpired();
+        throw new Error("Session expired. Please log in again.");
       }
 
-      const token = localStorage.getItem("token");
-      if (!token) {
-        setDeleteError("Please log in again to delete recordings.");
-        return;
+      if (!response.ok) {
+        const detail = (await response.json().catch(() => ({}))) as { detail?: string };
+        throw new Error(detail.detail || "Failed to delete recording.");
       }
 
-      setDeleteError(null);
-      setDeletingId(sessionId);
-
-      try {
-        const response = await fetch(`${API_BASE}/session/${sessionId}`, {
-          method: "DELETE",
-          headers: { Authorization: "Bearer " + token },
-        });
-
-        if (response.status === 401) {
-          handleSessionExpired();
-          throw new Error("Session expired. Please log in again.");
-        }
-
-        if (!response.ok) {
-          const detail = (await response.json().catch(() => ({}))) as { detail?: string };
-          throw new Error(detail.detail || "Failed to delete recording.");
-        }
-
-        setHistory((prev) => prev.filter((session) => session.session_id !== sessionId));
-        removeAudioSource(sessionId);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Unable to delete recording.";
-        setDeleteError(message);
-      } finally {
-        setDeletingId(null);
-      }
-    },
-    [handleSessionExpired, removeAudioSource]
-  );
+      setHistory((prev) => prev.filter((session) => session.session_id !== sessionId));
+      removeAudioSource(sessionId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to delete recording.";
+      setDeleteError(message);
+    } finally {
+      setDeletingId(null);
+      setPendingDeleteId(null);
+    }
+  }, [handleSessionExpired, pendingDeleteId, removeAudioSource]);
 
   return (
     <div className="mx-auto max-w-4xl space-y-8">
@@ -559,7 +558,7 @@ export default function MonologueDashboardPage() {
 
                         <button
                           type="button"
-                          onClick={() => void handleDeleteRecording(session.session_id)}
+                          onClick={() => setPendingDeleteId(session.session_id)}
                           disabled={deletingId === session.session_id}
                           className="cursor-pointer rounded-full border border-ui-border px-3.5 py-1.5 text-xs font-medium text-ui-muted transition hover:border-brand-primary/40 hover:text-ui-accent disabled:cursor-not-allowed disabled:opacity-60"
                         >
@@ -674,6 +673,16 @@ export default function MonologueDashboardPage() {
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteId)}
+        title="Delete monologue session?"
+        description="This permanently deletes this session, its transcript, coaching notes, and saved recording."
+        confirmLabel="Delete"
+        tone="danger"
+        loading={Boolean(deletingId)}
+        onConfirm={() => void confirmDeleteRecording()}
+        onCancel={() => setPendingDeleteId(null)}
+      />
     </div>
   );
 }

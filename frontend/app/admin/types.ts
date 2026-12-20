@@ -1,16 +1,34 @@
-import type {
-  AccentAttemptSummaryResponse,
-  AccentWordFeedbackItem,
-  SessionSummaryResponse,
-} from "../dashboard/listenRecording";
-
 export type UserRole = "user" | "admin" | "primary_admin";
 
 export type AdminDailyPoint = {
   date: string;
   monologues: number;
-  accents: number;
+  shadowings: number;
   users: number;
+  page_views: number;
+};
+
+export type AdminTopPageItem = {
+  path: string;
+  views: number;
+};
+
+export type AdminActivityItem = {
+  id: number;
+  event_type: string;
+  path: string | null;
+  details: string | null;
+  user_id: number | null;
+  username: string | null;
+  email: string | null;
+  created_at: string;
+};
+
+export type AdminActivityListResponse = {
+  items: AdminActivityItem[];
+  total: number;
+  page: number;
+  page_size: number;
 };
 
 export type AdminUserItem = {
@@ -20,35 +38,7 @@ export type AdminUserItem = {
   role: UserRole;
   created_at: string;
   monologue_count: number;
-  accent_count: number;
-};
-
-export type AdminSessionItem = {
-  id: number;
-  session_id: string;
-  user_id: number;
-  username: string;
-  email: string;
-  created_at: string;
-  duration_seconds: number | null;
-  final_transcript: string | null;
-  feedback?: string | null;
-  filler_word_count: number | null;
-  audio_available: boolean;
-};
-
-export type AdminAccentAttemptItem = {
-  attempt_id: string;
-  user_id: number;
-  username: string;
-  email: string;
-  created_at: string;
-  accent_target: string;
-  expected_text?: string | null;
-  score: number | null;
-  transcript: string | null;
-  words?: AccentWordFeedbackItem[];
-  audio_available: boolean;
+  shadowing_count: number;
 };
 
 export type AdminOverviewData = {
@@ -61,39 +51,21 @@ export type AdminOverviewData = {
   total_speaking_seconds: number;
   avg_filler_words: number | null;
   archived_monologue_audio: number;
-  accent_attempts: number;
-  accent_attempts_7d: number;
-  avg_accent_score: number | null;
-  american_attempts: number;
-  british_attempts: number;
-  archived_accent_audio: number;
+  shadowing_attempts: number;
+  shadowing_attempts_7d: number;
+  avg_shadowing_score: number | null;
+  avg_pacing_score: number | null;
+  archived_shadowing_audio: number;
+  page_views_7d: number;
+  active_users_7d: number;
+  top_pages: AdminTopPageItem[];
+  recent_activity: AdminActivityItem[];
   daily_activity: AdminDailyPoint[];
   recent_users: AdminUserItem[];
-  recent_sessions: AdminSessionItem[];
 };
 
 export type AdminUserListResponse = {
   items: AdminUserItem[];
-  total: number;
-  page: number;
-  page_size: number;
-};
-
-export type AdminUserDetailResponse = {
-  user: AdminUserItem;
-  recent_sessions: SessionSummaryResponse[];
-  recent_attempts: AccentAttemptSummaryResponse[];
-};
-
-export type AdminSessionListResponse = {
-  items: AdminSessionItem[];
-  total: number;
-  page: number;
-  page_size: number;
-};
-
-export type AdminAccentAttemptListResponse = {
-  items: AdminAccentAttemptItem[];
   total: number;
   page: number;
   page_size: number;

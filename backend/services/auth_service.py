@@ -23,8 +23,26 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="login", auto_error=False)
 def verify_password(plain_password, hashed_password):
     return pwd_context.verify(plain_password, hashed_password)
 
+
 def hash_password(password):
     return pwd_context.hash(password)
+
+
+def validate_password_strength(password: str) -> str | None:
+    """Return an error message if password does not meet strength requirements, else None."""
+    if len(password) < 12 or not password.strip():
+        return "Use at least 12 characters for your password. It cannot be all whitespace."
+    if len(password.encode("utf-8")) > 72:
+        return "Password is too long. Use up to 72 bytes. Some characters take more than one byte."
+    if "\x00" in password:
+        return "Password contains an unsupported character."
+    if not any(ch.isupper() for ch in password):
+        return "Include at least one uppercase letter (A-Z)."
+    if not any(ch.isdigit() for ch in password):
+        return "Include at least one number (0-9)."
+    if not any(not ch.isalnum() and not ch.isspace() for ch in password):
+        return "Include at least one special character (e.g. !@#$%^&*)."
+    return None
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None):
     to_encode = data.copy()

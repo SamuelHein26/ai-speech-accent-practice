@@ -58,7 +58,7 @@ export function MiniSparkline({
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={fill} stopOpacity="0.22" />
+          <stop offset="0%" stopColor={fill} stopOpacity="0.24" />
           <stop offset="100%" stopColor={fill} stopOpacity="0.01" />
         </linearGradient>
       </defs>
@@ -67,7 +67,7 @@ export function MiniSparkline({
         d={linePath}
         fill="none"
         stroke={stroke}
-        strokeWidth="1.75"
+        strokeWidth="1.8"
         strokeLinecap="round"
       />
     </svg>
@@ -96,13 +96,25 @@ function shortDayLabel(isoDate: string): string {
   return `${monthNames[m] ?? parts[1]} ${d}`;
 }
 
-export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
+export function WebsiteActivityChart({
+  data,
+  mode,
+}: {
+  data: AdminDailyPoint[];
+  mode: "traffic" | "practice";
+}) {
   const gradId = useId();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const points = data.length > 0 ? data : [{ date: "Today", monologues: 0, accents: 0, users: 0 }];
-  const totals = points.map((p) => p.monologues + p.accents);
-  const rawMax = Math.max(...totals, 4);
+  const points =
+    data.length > 0
+      ? data
+      : [{ date: "Today", monologues: 0, shadowings: 0, users: 0, page_views: 0 }];
+
+  const series = points.map((p) =>
+    mode === "traffic" ? p.page_views : p.monologues + p.shadowings
+  );
+  const rawMax = Math.max(...series, 4);
   const yMax = Math.ceil(rawMax / 4) * 4;
   const yTicks = [0, yMax * 0.25, yMax * 0.5, yMax * 0.75, yMax];
 
@@ -115,14 +127,16 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
+  const strokeColor = mode === "traffic" ? "#fb6b6b" : "#4d9078";
+
   const coords = points.map((p, idx) => {
     const x =
       points.length === 1
         ? padLeft + plotW / 2
         : padLeft + (idx / (points.length - 1)) * plotW;
-    const total = p.monologues + p.accents;
-    const y = padTop + plotH - (total / yMax) * plotH;
-    return { x, y, point: p, total };
+    const val = series[idx];
+    const y = padTop + plotH - (val / yMax) * plotH;
+    return { x, y, point: p, val };
   });
 
   const linePath = buildSmoothPath(coords);
@@ -143,15 +157,18 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
   return (
     <div className="relative w-full">
       {active && (
-        <div className="mb-2 flex flex-wrap items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800/80 dark:text-zinc-200">
+        <div className="mb-2 flex flex-wrap items-center gap-3 rounded-xl border border-ui-border bg-ui-surface-muted/70 px-3 py-1.5 text-xs text-ui-text">
           <span className="font-semibold">{shortDayLabel(active.point.date)}</span>
-          <span className="text-emerald-600 dark:text-emerald-400">
+          <span className="text-ui-accent">
+            Page views: <strong>{active.point.page_views}</strong>
+          </span>
+          <span className="text-ui-sage">
             Monologues: <strong>{active.point.monologues}</strong>
           </span>
-          <span className="text-amber-600 dark:text-amber-400">
-            Accent: <strong>{active.point.accents}</strong>
+          <span className="text-ui-text">
+            Shadowing: <strong>{active.point.shadowings}</strong>
           </span>
-          <span className="text-zinc-500 dark:text-zinc-400">
+          <span className="text-ui-muted">
             Signups: <strong>{active.point.users}</strong>
           </span>
         </div>
@@ -161,13 +178,13 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
         viewBox={`0 0 ${width} ${height}`}
         className="h-60 w-full select-none"
         role="img"
-        aria-label="Daily practice volume over the last 14 days"
+        aria-label="14-day website and practice activity trend"
         onMouseLeave={() => setHoverIdx(null)}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#10b981" stopOpacity="0.22" />
-            <stop offset="100%" stopColor="#10b981" stopOpacity="0.0" />
+            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.26" />
+            <stop offset="100%" stopColor={strokeColor} stopOpacity="0.0" />
           </linearGradient>
         </defs>
 
@@ -188,7 +205,7 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
                 x={padLeft - 8}
                 y={y + 4}
                 textAnchor="end"
-                className="fill-zinc-400 text-[10px] dark:fill-zinc-500"
+                className="fill-ui-muted text-[10px]"
               >
                 {Math.round(tick)}
               </text>
@@ -201,8 +218,8 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
           <path
             d={linePath}
             fill="none"
-            stroke="#059669"
-            strokeWidth="2.2"
+            stroke={strokeColor}
+            strokeWidth="2.4"
             strokeLinecap="round"
           />
         )}
@@ -214,16 +231,16 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
               y1={padTop}
               x2={active.x}
               y2={padTop + plotH}
-              stroke="#059669"
-              strokeOpacity="0.35"
+              stroke={strokeColor}
+              strokeOpacity="0.4"
               strokeDasharray="3 3"
             />
             <circle
               cx={active.x}
               cy={active.y}
               r="4.5"
-              fill="#059669"
-              stroke="#ffffff"
+              fill={strokeColor}
+              stroke="#fff8f0"
               strokeWidth="2"
             />
           </>
@@ -253,7 +270,7 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
               x={c.x}
               y={height - 8}
               textAnchor="middle"
-              className="fill-zinc-400 text-[10px] dark:fill-zinc-500"
+              className="fill-ui-muted text-[10px]"
             >
               {shortDayLabel(c.point.date)}
             </text>
@@ -266,18 +283,15 @@ export function PracticeVolumeChart({ data }: { data: AdminDailyPoint[] }) {
 
 export function PracticeBreakdownDonut({
   monologues,
-  american,
-  british,
+  shadowings,
 }: {
   monologues: number;
-  american: number;
-  british: number;
+  shadowings: number;
 }) {
-  const total = monologues + american + british;
+  const total = monologues + shadowings;
   const segments = [
-    { label: "Monologues", count: monologues, color: "#059669", dotClass: "bg-emerald-600" },
-    { label: "American Accent", count: american, color: "#f59e0b", dotClass: "bg-amber-500" },
-    { label: "British Accent", count: british, color: "#fb6b6b", dotClass: "bg-[#fb6b6b]" },
+    { label: "Monologues", count: monologues, color: "#fb6b6b", dotClass: "bg-brand-secondary" },
+    { label: "Shadowing", count: shadowings, color: "#4d9078", dotClass: "bg-brand-sage" },
   ];
 
   const radius = 58;
@@ -309,7 +323,7 @@ export function PracticeBreakdownDonut({
             fill="none"
             stroke="currentColor"
             strokeWidth={strokeWidth}
-            className="text-zinc-100 dark:text-zinc-800"
+            className="text-ui-surface-muted"
           />
           {arcs.map((arc) => (
             <circle
@@ -327,10 +341,10 @@ export function PracticeBreakdownDonut({
           ))}
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-2xl font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
+          <span className="text-2xl font-bold tabular-nums text-ui-text">
             {total.toLocaleString()}
           </span>
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">Practices</span>
+          <span className="text-xs text-ui-muted">Practices</span>
         </div>
       </div>
 
@@ -339,14 +353,12 @@ export function PracticeBreakdownDonut({
           const pct = total > 0 ? Math.round((seg.count / total) * 100) : 0;
           return (
             <li key={seg.label} className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-zinc-600 dark:text-zinc-300">
+              <span className="flex items-center gap-2 text-ui-muted">
                 <span className={`h-2.5 w-2.5 rounded-full ${seg.dotClass}`} />
                 {seg.label}
               </span>
-              <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
-                <strong className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  {seg.count}
-                </strong>{" "}
+              <span className="tabular-nums text-ui-muted">
+                <strong className="font-semibold text-ui-text">{seg.count}</strong>{" "}
                 <span className="inline-block w-9 text-right">{pct}%</span>
               </span>
             </li>

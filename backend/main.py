@@ -14,7 +14,7 @@ from database import get_db
 from models import Session, User
 from services.auth_service import require_current_user
 from services.llm_service import _build_service as _build_llm_service
-from routers import users, sessions, auth, streaming, accent, admin
+from routers import activity, admin, auth, sessions, shadowing, streaming, users
 from schemas import (
     FeedbackRequest,
     FeedbackResponse,
@@ -93,8 +93,9 @@ app.include_router(users.router)
 app.include_router(sessions.router)
 app.include_router(auth.router)
 app.include_router(streaming.router)
-app.include_router(accent.router)
+app.include_router(shadowing.router)
 app.include_router(admin.router)
+app.include_router(activity.router)
 
 # === Dependency Setup ===
 openai_service = _build_llm_service()

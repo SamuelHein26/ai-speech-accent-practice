@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from models import Session, User
 from schemas import SessionCompleteResponse, SessionSummary
+from services.activity_service import log_activity
 from services.audio_storage import (
     AudioStorage,
     StorageError,
@@ -146,6 +147,13 @@ async def complete_session(
             duration_seconds=duration,
             filler_word_count=filler_count,
         )
+    )
+    await log_activity(
+        db,
+        event_type="monologue_completed",
+        user_id=current_user.id,
+        path="/monologue",
+        details=f"Completed {duration}s monologue ({filler_count} filler words)",
     )
     try:
         await db.commit()

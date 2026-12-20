@@ -7,7 +7,7 @@ import AuthGuard from "../components/AuthGuard";
 
 const tabs = [
   { href: "/dashboard/monologue", label: "Monologue" },
-  { href: "/dashboard/accent", label: "Accent Training" },
+  { href: "/dashboard/shadowing", label: "Shadowing" },
 ];
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {

@@ -4,6 +4,7 @@ from jose import jwt
 from services.auth_service import (
     hash_password,
     verify_password,
+    validate_password_strength,
     create_access_token,
     SECRET_KEY,
     ALGORITHM,
@@ -11,6 +12,14 @@ from services.auth_service import (
 
 
 class TestAuthUnit(unittest.TestCase):
+    def test_password_strength_rules(self):
+        self.assertIsNotNone(validate_password_strength("Short1!"))
+        self.assertIsNotNone(validate_password_strength("alllowercase123!"))
+        self.assertIsNotNone(validate_password_strength("NoNumbersHere!!"))
+        self.assertIsNotNone(validate_password_strength("NoSpecialChar123"))
+        self.assertIsNotNone(validate_password_strength("            "))
+        self.assertIsNone(validate_password_strength("StrongPass123!"))
+
     def test_password_hashing_and_verification(self):
         raw_password = "SecurePassword123!"
         hashed = hash_password(raw_password)

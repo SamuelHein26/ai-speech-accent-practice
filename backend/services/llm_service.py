@@ -55,6 +55,20 @@ _FEEDBACK_PROMPT_TEMPLATE = (
     "Transcript:\n{transcript}"
 )
 
+_SHADOWING_PROMPT_TEMPLATE = (
+    "You are an encouraging English shadowing and pronunciation coach. "
+    "Compare the learner's shadowing recording against the short reference clip and give concise, practical feedback.\n\n"
+    "Reference clip transcript: {reference_transcript}\n"
+    "Learner transcript: {user_transcript}\n"
+    "Word accuracy: {accuracy_score:.0f}% | Pacing match: {pacing_score:.0f}%\n"
+    "Reference pace: {reference_wpm} WPM ({reference_duration}) | Learner pace: {user_wpm} WPM ({user_duration})\n"
+    "Flagged words: {flagged_summary}\n\n"
+    "Provide structured coaching covering:\n"
+    "1. Accuracy & Articulation: Highlight what sounded clear and any missed, unclear, or substituted words.\n"
+    "2. Pacing & Rhythm Match: Compare their timing and cadence to the reference clip.\n"
+    "3. Top 2 Next-Take Tips: Concrete adjustments to try when replaying and shadowing the clip again."
+)
+
 
 # ---------------------------------------------------------------------------
 # Base class
@@ -70,6 +84,32 @@ class LLMService:
 
     def analyze_speech(self, transcript: str) -> str:
         prompt = _FEEDBACK_PROMPT_TEMPLATE.format(transcript=transcript)
+        return self._complete(prompt)
+
+    def analyze_shadowing(
+        self,
+        *,
+        reference_transcript: str,
+        user_transcript: str,
+        accuracy_score: float,
+        pacing_score: float,
+        reference_wpm: Optional[int],
+        user_wpm: Optional[int],
+        reference_duration: Optional[float],
+        user_duration: Optional[float],
+        flagged_summary: str,
+    ) -> str:
+        prompt = _SHADOWING_PROMPT_TEMPLATE.format(
+            reference_transcript=reference_transcript,
+            user_transcript=user_transcript or "(no speech detected)",
+            accuracy_score=accuracy_score,
+            pacing_score=pacing_score,
+            reference_wpm=reference_wpm if reference_wpm is not None else "unknown",
+            user_wpm=user_wpm if user_wpm is not None else "unknown",
+            reference_duration=f"{reference_duration:.1f}s" if reference_duration else "unknown",
+            user_duration=f"{user_duration:.1f}s" if user_duration else "unknown",
+            flagged_summary=flagged_summary or "None",
+        )
         return self._complete(prompt)
 
     def _complete(self, prompt: str) -> str:  # pragma: no cover
